@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="840" viewBox="0 0 1280 840" role="img" aria-labelledby="title desc">
+  <title id="title">Project Conductor architecture</title>
+  <desc id="desc">A Cloudroom project uses a .cloudroom context pack and built-in apps. A brief enters a conductor run: a hidden planner splits it into tasks, visible chats and hidden subagents run under a concurrency cap, results are tracked in Google Sheets, synthesized into a Google Doc, saved as artifacts, and recurring work becomes loops. Stalled or failed work is escalated to the Director.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eef2ff"/>
+    </linearGradient>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6366f1"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d97706"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#1e1b4b" flood-opacity="0.10"/>
+    </filter>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .card-title { font-size: 15px; font-weight: 700; fill: #1e1b4b; }
+      .card-kicker { font-size: 10px; font-weight: 700; letter-spacing: 1.4px; fill: #6366f1; }
+      .body { font-size: 12px; fill: #334155; }
+      .muted { font-size: 11px; fill: #64748b; }
+      .pill { font-size: 11px; fill: #1e293b; }
+      .white { fill: #ffffff; }
+      .line { stroke: #6366f1; stroke-width: 2; fill: none; }
+      .line-dash { stroke: #a5b4fc; stroke-width: 2; stroke-dasharray: 5 5; fill: none; }
+      .line-amber { stroke: #d97706; stroke-width: 2; stroke-dasharray: 4 4; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="840" fill="url(#bg)"/>
+  <rect x="28" y="24" width="1224" height="792" rx="26" fill="#ffffff" filter="url(#shadow)"/>
+  <rect x="28" y="24" width="1224" height="106" rx="26" fill="url(#header)"/>
+  <rect x="28" y="90" width="1224" height="40" fill="url(#header)"/>
+  <text x="64" y="72" class="sans" font-size="28" font-weight="800" fill="#ffffff">Project Conductor</text>
+  <text x="64" y="103" class="sans" font-size="13" fill="#dbeafe">Claude Code-style project structure + autonomous orchestration for every Cloudroom project</text>
+  <rect x="1040" y="52" width="176" height="38" rx="19" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-opacity="0.35"/>
+  <text x="1128" y="76" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#ffffff">Cloudroom plugin</text>
+
+  <!-- Project context pack -->
+  <rect x="56" y="158" width="310" height="490" rx="18" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="78" y="188" class="sans card-kicker">PROJECT WORKSPACE</text>
+  <text x="78" y="213" class="sans card-title">.cloudroom/ context pack</text>
+  <text x="78" y="234" class="sans muted">Shared structure read into every run</text>
+
+  <g class="mono">
+    <rect x="76" y="252" width="270" height="34" rx="8" fill="#eef2ff" stroke="#c7d2fe"/>
+    <text x="90" y="274" class="pill">project.md</text><text x="198" y="274" class="sans muted">brain, links, caps</text>
+    <rect x="76" y="294" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="316" class="pill">settings.json</text><text x="206" y="316" class="sans muted">caps, apps, loops</text>
+    <rect x="76" y="336" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="358" class="pill">connections.json</text><text x="226" y="358" class="sans muted">apps / MCP</text>
+    <rect x="76" y="378" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="400" class="pill">rules/</text><text x="198" y="400" class="sans muted">always-on standards</text>
+    <rect x="76" y="420" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="442" class="pill">agents/</text><text x="198" y="442" class="sans muted">specialist roles</text>
+    <rect x="76" y="462" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="484" class="pill">skills/</text><text x="198" y="484" class="sans muted">context instructions</text>
+    <rect x="76" y="504" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="526" class="pill">commands/</text><text x="204" y="526" class="sans muted">reusable prompts</text>
+    <rect x="76" y="546" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="568" class="pill">hooks/</text><text x="198" y="568" class="sans muted">lifecycle scripts</text>
+    <rect x="76" y="588" width="270" height="34" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="90" y="610" class="pill">artifacts/</text><text x="204" y="610" class="sans muted">deliverable files</text>
+  </g>
+
+  <!-- Apps layer -->
+  <rect x="56" y="668" width="310" height="112" rx="16" fill="#eef2ff" stroke="#a5b4fc"/>
+  <text x="78" y="694" class="sans card-kicker">BUILT-IN APPS</text>
+  <rect x="76" y="708" width="84" height="48" rx="10" fill="#ffffff" stroke="#c7d2fe"/>
+  <text x="118" y="729" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1e1b4b">Docs</text>
+  <text x="118" y="744" text-anchor="middle" class="sans muted">Google Doc</text>
+  <rect x="170" y="708" width="84" height="48" rx="10" fill="#ffffff" stroke="#c7d2fe"/>
+  <text x="212" y="729" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1e1b4b">Sheets</text>
+  <text x="212" y="744" text-anchor="middle" class="sans muted">task board</text>
+  <rect x="264" y="708" width="84" height="48" rx="10" fill="#ffffff" stroke="#c7d2fe"/>
+  <text x="306" y="729" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1e1b4b">Artifacts</text>
+  <text x="306" y="744" text-anchor="middle" class="sans muted">workspace</text>
+
+  <!-- Conductor thread and planner -->
+  <rect x="400" y="158" width="500" height="112" rx="16" fill="url(#accent)" filter="url(#shadow)"/>
+  <text x="424" y="184" class="sans" font-size="10" font-weight="700" letter-spacing="1.4" fill="#e0e7ff">CONDUCTOR THREAD</text>
+  <text x="424" y="211" class="sans" font-size="17" font-weight="700" fill="#ffffff">Hidden planner</text>
+  <text x="424" y="233" class="sans" font-size="12" fill="#e0e7ff">Splits the brief, picks specialist agents, proposes loops</text>
+  <text x="424" y="251" class="mono" font-size="11" fill="#c7d2fe">room-cli project-conductor run "brief"</text>
+
+  <!-- Task pool -->
+  <rect x="400" y="300" width="500" height="286" rx="18" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="424" y="330" class="sans card-kicker">ORCHESTRATION ENGINE</text>
+  <text x="424" y="355" class="sans card-title">Concurrency-capped child pool</text>
+  <text x="424" y="375" class="sans muted">Idempotent request IDs · retries on restart · lifecycle hooks</text>
+
+  <rect x="424" y="396" width="212" height="154" rx="12" fill="#ffffff" stroke="#6366f1" stroke-width="1.5"/>
+  <rect x="424" y="396" width="212" height="30" rx="12" fill="#eef2ff"/>
+  <text x="440" y="416" class="sans" font-size="12" font-weight="700" fill="#3730a3">Visible workstream chats</text>
+  <text x="440" y="446" class="sans body">• shown in project sidebar</text>
+  <text x="440" y="466" class="sans body">• parented to conductor</text>
+  <text x="440" y="486" class="sans body">• inherit rules + agent</text>
+  <text x="440" y="506" class="sans body">• owner thread in Sheet</text>
+  <text x="440" y="532" class="mono muted">task.owner = thr_…</text>
+
+  <rect x="664" y="396" width="212" height="154" rx="12" fill="#ffffff" stroke="#a5b4fc" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <rect x="664" y="396" width="212" height="30" rx="12" fill="#f5f3ff"/>
+  <text x="680" y="416" class="sans" font-size="12" font-weight="700" fill="#5b21b6">Hidden subagents</text>
+  <text x="680" y="446" class="sans body">• narrow checks / research</text>
+  <text x="680" y="466" class="sans body">• results read by conductor</text>
+  <text x="680" y="486" class="sans body">• cleaned up when done</text>
+  <text x="680" y="506" class="sans body">• artifact + Doc capture</text>
+  <text x="680" y="532" class="mono muted">visibility = hidden</text>
+
+  <rect x="424" y="568" width="452" height="52" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="650" y="589" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#1e293b">Concurrency pool · max 3 children (configurable)</text>
+  <text x="650" y="607" text-anchor="middle" class="sans muted">task metadata mirrored to the Sheet board on spawn and completion</text>
+
+  <!-- Synthesizer -->
+  <rect x="400" y="606" width="500" height="96" rx="16" fill="#ecfeff" stroke="#67e8f9"/>
+  <text x="424" y="632" class="sans card-kicker">RECONCILE</text>
+  <text x="424" y="656" class="sans card-title">Hidden synthesizer → final answer</text>
+  <text x="424" y="678" class="sans muted">Merges child results, cites evidence, appends summary to Google Doc</text>
+
+  <!-- Outputs / integrations -->
+  <rect x="944" y="158" width="280" height="490" rx="18" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="968" y="188" class="sans card-kicker">OUTPUTS &amp; CONTROL PLANES</text>
+  <text x="968" y="213" class="sans card-title">Durable side effects</text>
+  <text x="968" y="234" class="sans muted">Every run leaves a trail</text>
+
+  <rect x="968" y="252" width="232" height="66" rx="12" fill="#ffffff" stroke="#fbbf24"/>
+  <text x="986" y="276" class="sans" font-size="13" font-weight="700" fill="#92400e">Google Docs</text>
+  <text x="986" y="295" class="sans muted">Living spec + decision log</text>
+
+  <rect x="968" y="330" width="232" height="66" rx="12" fill="#ffffff" stroke="#34d399"/>
+  <text x="986" y="354" class="sans" font-size="13" font-weight="700" fill="#065f46">Google Sheets</text>
+  <text x="986" y="373" class="sans muted">Task board (serialized sync)</text>
+
+  <rect x="968" y="408" width="232" height="66" rx="12" fill="#ffffff" stroke="#818cf8"/>
+  <text x="986" y="432" class="sans" font-size="13" font-weight="700" fill="#3730a3">Artifacts</text>
+  <text x="986" y="451" class="sans muted">.cloudroom/artifacts/</text>
+
+  <rect x="968" y="486" width="232" height="66" rx="12" fill="#ffffff" stroke="#c084fc"/>
+  <text x="986" y="510" class="sans" font-size="13" font-weight="700" fill="#6b21a8">Cloudroom Loops</text>
+  <text x="986" y="529" class="sans muted">Auto-created recurring work</text>
+
+  <rect x="968" y="564" width="232" height="66" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-dasharray="5 4"/>
+  <text x="986" y="588" class="sans" font-size="13" font-weight="700" fill="#92400e">Director escalation</text>
+  <text x="986" y="607" class="sans muted">Failed / stalled tasks → unblock</text>
+
+  <!-- Connectors -->
+  <path d="M366 230 C382 230 384 214 400 214" class="line" marker-end="url(#arrow)"/>
+  <text x="370" y="202" class="sans muted">context</text>
+  <path d="M650 270 L650 300" class="line" marker-end="url(#arrow)"/>
+  <path d="M366 452 L424 452" class="line" marker-end="url(#arrow)"/>
+  <path d="M650 586 L650 606" class="line" marker-end="url(#arrow)"/>
+  <path d="M900 354 C922 354 926 285 968 285" class="line" marker-end="url(#arrow)"/>
+  <text x="910" y="304" class="sans muted">append</text>
+  <path d="M900 420 C924 420 936 363 968 363" class="line" marker-end="url(#arrow)"/>
+  <text x="908" y="392" class="sans muted">rows</text>
+  <path d="M900 476 C924 476 940 441 968 441" class="line" marker-end="url(#arrow)"/>
+  <path d="M876 536 C918 536 930 519 968 519" class="line" marker-end="url(#arrow)"/>
+  <path d="M900 596 C928 596 940 596 968 597" class="line-amber" marker-end="url(#arrowAmber)"/>
+  <text x="906" y="582" class="sans muted">stall / fail</text>
+
+  <!-- Bottom lifecycle strip -->
+  <rect x="390" y="724" width="834" height="56" rx="14" fill="#eef2ff"/>
+  <text x="412" y="748" class="sans" font-size="10" font-weight="700" letter-spacing="1.2" fill="#6366f1">RUN LIFECYCLE</text>
+  <text x="412" y="766" class="sans" font-size="12" fill="#334155">Brief → plan → spawn → track → reconcile → final summary   ·   every child inherits .cloudroom/ context   ·   no hardcoded project paths</text>
+
+  <text x="64" y="798" class="sans muted">Cloudroom Plugin SDK 0.6.64+</text>
+  <text x="264" y="798" class="sans muted">Docs / Sheets via Composio CLI</text>
+  <text x="520" y="798" class="sans muted">Artifacts + loops via workspace &amp; room-cli</text>
+  <text x="1216" y="798" text-anchor="end" class="sans muted">github.com/jbellsolutions/room-plugin-project-conductor</text>
+</svg>
