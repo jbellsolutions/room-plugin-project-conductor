@@ -34,13 +34,13 @@ A Cloudroom plugin that gives every project a Claude Code-style project structur
 
 ## Quick start
 
-Requirements: Cloudroom with plugin SDK `>=0.6.64`, and the Composio CLI for Google Docs/Sheets.
+Use Cloudroom 217 or later with plugin SDK 0.6.64 or later. Google Docs and Sheets use the optional Composio CLI and authorized Google connections. A project needs a writable source for scaffolding and artifacts, and a configured model for runs.
 
 ```sh
 # Install from the Cloudroom Plugins page, or:
-room-cli plugin install git:https://github.com/jbellsolutions/room-plugin-project-conductor.git@^0.2.0 --yes
+room-cli plugin install git:https://github.com/jbellsolutions/room-plugin-project-conductor.git@v0.2.1
 
-# Connect Google once
+# Optional: connect Google for Docs and Sheets
 composio link googledocs
 composio link googlesheets
 
@@ -55,6 +55,12 @@ room-cli project-conductor run "Ship the new onboarding flow: research, implemen
 ```
 
 Or open the **Project Conductor** panel in Cloudroom, paste a brief, and click **Run**. The composer also has a **Conductor** action.
+
+## Give an agent the orchestrator skill
+
+Download the skill archive from the [GitHub Release](https://github.com/jbellsolutions/room-plugin-project-conductor/releases/latest) or copy [`skills/project-orchestrator`](skills/project-orchestrator/SKILL.md) from the tagged repository. Put the whole folder in the intended agent's skills directory or supply `SKILL.md` as its role instructions. In Codex, a repository-scoped install goes under `.agents/skills/`. Start a new session and assign the agent an orchestration brief.
+
+The skill covers scoping, ownership, dependencies, delegation, progress tracking, and acceptance. It uses Project Conductor when the plugin tools are available and can coordinate work independently. The included [Project Conductor skill](skills/project-conductor/SKILL.md) is the plugin-specific tool and CLI reference.
 
 ## Project structure
 
@@ -129,12 +135,14 @@ Per-project defaults live in `.cloudroom/settings.json` (overridden by `.cloudro
 ## Development
 
 ```sh
-npm install
-npx tsc --noEmit
-room-cli plugin build
+npm ci
+npm run typecheck
+npm test
+npm run build
 room-cli plugin reload project-conductor
 ```
 
+- [Release and verification guide](docs/RELEASING.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [User guide](docs/USER_GUIDE.md)
 - [Reference](docs/REFERENCE.md)

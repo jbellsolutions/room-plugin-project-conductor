@@ -2713,7 +2713,7 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
     async execute({ runId }, ctx) {
       if (runId) {
         const run = runRow(runId);
-        if (!run) return `No run ${runId}`;
+        if (!run || run.project_id !== ctx.projectId) return `No run ${runId}`;
         return runText(run);
       }
       const runs = q.latestRuns.all(ctx.projectId) as RunRow[];

@@ -1,6 +1,6 @@
 {
   "name": "room-plugin-project-conductor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "engines": {
     "room": ">=217.0",
@@ -72,6 +72,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "room-cli plugin build"
+    "build": "room-cli plugin build",
+    "test": "node --test"
   }
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+- Publish a standalone Project Orchestrator agent skill with a Cloudroom integration path.
+- Add automated checks for project setup, management tools, and run lifecycle behavior.
+- Limit direct run status lookup to the current project.
+- Document release verification, installation, and skill distribution.
+
+
 ## 0.2.0 — 2026-12-23
 
 - Added Claude Code-style `.cloudroom/` structure: `project.md`, `settings.json`, `settings.local.json`, `connections.json`, `rules/`, `agents/`, `skills/`, `commands/`, `hooks/`, and `artifacts/`.
