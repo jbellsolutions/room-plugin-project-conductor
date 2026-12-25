@@ -62,6 +62,10 @@ Download the skill archive from the [GitHub Release](https://github.com/jbellsol
 
 The skill covers scoping, ownership, dependencies, delegation, progress tracking, and acceptance. It uses Project Conductor when the plugin tools are available and can coordinate work independently. The included [Project Conductor skill](skills/project-conductor/SKILL.md) is the plugin-specific tool and CLI reference.
 
+### Project Owner skill
+
+[`skills/project-owner`](skills/project-owner/SKILL.md) sits on top of the orchestrator: it interviews you once, writes a charter (`.cloudroom/OWNER.md`), creates a heartbeat loop with `project_conductor_loop_create`, and keeps pushing the project to a shipped, verified result by the deadline. It unsticks stalled runs, escalates to the Director, and takes its own default on reversible questions instead of waiting. Install it the same way: copy the folder into `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), or a project's `.cloudroom/skills/` to auto-apply it there.
+
 ## Project structure
 
 `room-cli project-conductor init` creates missing files without overwriting existing ones:

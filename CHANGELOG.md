@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add the Project Owner agent skill (`skills/project-owner`): one intake interview, a charter in `.cloudroom/OWNER.md`, a heartbeat loop, stall handling with Director escalation, and shipping with verification.
+
 ## 0.2.1
 
 - Publish a standalone Project Orchestrator agent skill with a Cloudroom integration path.
