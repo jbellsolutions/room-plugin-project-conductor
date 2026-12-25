@@ -27,6 +27,16 @@ Each part of the loop pattern maps to a Cloudroom feature:
 
 Where a Project Conductor tool is named, use the `room-cli project-conductor ...` CLI equivalent if the tool isn't exposed. `$ROOM_PROJECT_ID` is set inside Cloudroom threads. Otherwise get it from `room-cli status` or `room-cli project list`.
 
+### Running as a Bot (when the Bots plugin is installed)
+
+If `bots_list` works, give the owner a body. Create a bot `@owner-<slug>` whose purpose is the Outcome plus "Use the project-owner skill. The charter is `.cloudroom/owner/OWNER.md`." Its Home chat becomes the interactive owner thread. Then:
+
+- Parked questions go to `bot_ask_user` with 2-4 suggested replies, your default first, so they show under **Needs you** for a one-tap answer. Still record them in the charter.
+- Track work in flight as bot items (`bot_item_create`/`bot_item_update`, `status: "waiting"` with a reason). Send code jobs to `bot_start_worker`, which uses its own worktree.
+- Status reports go out with `bot_slack_post` if the user chose Slack, and the user can steer the owner from Slack.
+- Durable lessons go to bot memory (`bot_memory_append`). The charter stays the source of truth for project state.
+- Heartbeat: keep the Cloud pulse loop when the owner must run while the Mac is off. Bot automations run only while Cloudroom is running on the bot's computer. Otherwise `bot_automation_create` (hourly, or a webhook) can replace the Local pulse and inbox loops, using the same pulse prompt.
+
 ## 1. Intake interview (once, in the interactive thread)
 
 Fill in everything you can from the request, the repo, `.cloudroom/project.md`, the tracker and docs, and past threads (`project_conductor_context`). Ask the rest in ONE message, each question with your recommended default, so the user can answer in one pass or say "go with defaults":
