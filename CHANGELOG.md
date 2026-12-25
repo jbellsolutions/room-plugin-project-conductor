@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add the Project Owner agent skill (`skills/project-owner`): one intake interview, a charter in `.cloudroom/OWNER.md`, a heartbeat loop, stall handling with Director escalation, and shipping with verification.
+- Add the Project Owner agent skill (`skills/project-owner`): a persistent owner built on Cloudroom Loops. It runs one intake interview, writes a charter in `.cloudroom/owner/OWNER.md`, creates a Cloud or Local Owner pulse loop with a zero-cost gate script (`scripts/owner-gate.sh`) and self-pacing via `room-cli loop report --next`, offers an optional webhook Owner inbox, escalates to the Director, and ships with verification.
 
 ## 0.2.1
 

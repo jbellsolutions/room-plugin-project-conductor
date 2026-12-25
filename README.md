@@ -64,7 +64,7 @@ The skill covers scoping, ownership, dependencies, delegation, progress tracking
 
 ### Project Owner skill
 
-[`skills/project-owner`](skills/project-owner/SKILL.md) sits on top of the orchestrator: it interviews you once, writes a charter (`.cloudroom/OWNER.md`), creates a heartbeat loop with `project_conductor_loop_create`, and keeps pushing the project to a shipped, verified result by the deadline. It unsticks stalled runs, escalates to the Director, and takes its own default on reversible questions instead of waiting. Install it the same way: copy the folder into `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), or a project's `.cloudroom/skills/` to auto-apply it there.
+[`skills/project-owner`](skills/project-owner/SKILL.md) turns an agent into a persistent project owner built on Cloudroom Loops. It interviews you once and writes a charter (`.cloudroom/owner/OWNER.md`). Then it creates an **Owner pulse** loop (Cloud or Local) that wakes itself on a schedule, skips runs at zero model cost via a gate script when nothing changed, paces itself with `room-cli loop report --next`, unsticks stalled runs, escalates to the Director, and keeps pushing to a shipped, verified result by the deadline. An optional webhook **Owner inbox** loop reacts to PRs, CI and tracker events. Install it the same way: copy the whole folder (it includes `scripts/owner-gate.sh`) into `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), or a project's `.cloudroom/skills/`.
 
 ## Project structure
 
