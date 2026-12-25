@@ -71,6 +71,8 @@ The skill covers scoping, ownership, dependencies, delegation, progress tracking
 
 Give a project one persistent teammate. Open **Owners** in the sidebar, name it, and say what it owns.
 
+![Owners panel](docs/owner-panel.png)
+
 - **Identity and memory live in the repo**: `.cloudroom/owner/owner.json` (name, @handle, purpose, emoji) and `.cloudroom/owner/MEMORY.md`, git-tracked. Edits there win. The panel keeps the last 30 memory versions for **Undo**.
 - **Home chat**: each Owner gets a chat in the sidebar's **Owners** section. Its title carries the Needs you count, for example `🦊 Scout · 2 need you`. Its agent gets identity, memory and open items in its instructions, plus the `project-owner` skill.
 - **Needs you first**: the Owner asks with 2-4 suggested replies. You tap one in the panel or reply in Slack, and the answer goes back to the chat that asked.

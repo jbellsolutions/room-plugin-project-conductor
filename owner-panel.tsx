@@ -396,7 +396,7 @@ function Loops({ owner, presets, rpc, onOpen, onError, reload }: { owner: Owner;
                 <div className="mt-2 flex items-start gap-2 text-xs">
                   <Pill tone={outcomeTone(l.error ? "error" : l.lastOutcome)}>{l.error ? "error" : l.lastOutcome!.replace("_", " ")}</Pill>
                   <button className="min-w-0 flex-1 truncate text-left text-muted-foreground hover:text-foreground" disabled={!l.lastThreadId} onClick={() => l.lastThreadId && onOpen(l.lastThreadId)} title={l.error ?? l.lastReason ?? ""}>
-                    {l.error ?? l.lastReason ?? ""}
+                    {l.error ?? (l.lastReason ?? "").replace(/^Q:\s*/, "").replace(/\s*\|\s*Options:.*$/, "")}
                   </button>
                 </div>
               ) : null}
