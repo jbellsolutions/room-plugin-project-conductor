@@ -1342,6 +1342,14 @@ export function setupOwner(deps: OwnerDeps) {
       };
       report.push(entry);
       if (a.dryRun) continue;
+      // An Owner needs a workspace folder for its files. Skip a project without one and say so,
+      // instead of failing the whole import.
+      try {
+        await deps.projectSource(projectId);
+      } catch (error) {
+        entry.skipped = `No Owner created: ${String((error as Error)?.message ?? error)}. Nothing was imported for this project.`;
+        continue;
+      }
       let o = getOwner(projectId);
       const label = group.map((b) => `${b.emoji} ${b.name}`).join(" and ");
       if (!o) {

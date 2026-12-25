@@ -71,7 +71,7 @@ async function setup(t, { gitRemoteUrl = "https://github.com/acme/web.git", runs
     agentSkillIds: ["project-conductor", "project-owner", "project-orchestrator"],
     sdk: {
       projects: {
-        get: async ({ projectId: id }) => ({ id, name: "Web", gitRemoteUrl, sources: [{ hostId: "host_test", path: workspace, isDefault: true }] }),
+        get: async ({ projectId: id }) => ({ id, name: "Web", gitRemoteUrl, sources: id === "proj_personal" ? [] : [{ hostId: "host_test", path: workspace, isDefault: true }] }),
         fileContent: async ({ path }) => read(workspace + "/" + path),
         defaultExecutionOptions: async () => ({ providerId: "claude-code", model: "opus", reasoningLevel: "high" }),
       },
@@ -321,6 +321,26 @@ test("import-bots merges two bots in one project into its Owner, keeping memory,
   );
   assert.deepEqual(st.owner.suggestions.map((s) => s.text), ["Archive newsletters"]);
   assert.equal(st.owner.loops.length, 0);
+});
+
+test("import-bots skips a project with no workspace folder instead of failing", async (t) => {
+  const { api } = await setup(t);
+  const dir = mkdtempSync(join(tmpdir(), "bots-db-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "data.db");
+  execFileSync("sqlite3", [
+    dbPath,
+    `CREATE TABLE bots (id TEXT, handle TEXT, name TEXT, emoji TEXT, purpose TEXT, project_id TEXT, memory TEXT, home_thread_id TEXT, slack_channels TEXT, created_at INTEGER);
+     CREATE TABLE items (bot_id TEXT, seq INTEGER, title TEXT, description TEXT, status TEXT, question TEXT, options TEXT, waiting_reason TEXT, result TEXT, thread_id TEXT, closed_at INTEGER);
+     CREATE TABLE suggestions (bot_id TEXT, text TEXT, created_at INTEGER, dismissed INTEGER);
+     CREATE TABLE automations (bot_id TEXT, name TEXT, trigger TEXT, schedule TEXT, enabled INTEGER, created_at INTEGER);
+     INSERT INTO bots VALUES ('b2','standup','Standup','📝','Daily standup','proj_personal','','thr_old','[]',1);`,
+  ]);
+  const r = await api.runCli(["owner", "import-bots", "--db", dbPath]);
+  assert.equal(r.exitCode, 0, r.stderr);
+  assert.match(JSON.parse(r.stdout).projects[0].skipped, /No Owner created/);
+  const st = await api.callRpc("owner_state", { projectId: "proj_personal" });
+  assert.equal(st.owner, null);
 });
 
 test("charter and reason parsing", () => {
