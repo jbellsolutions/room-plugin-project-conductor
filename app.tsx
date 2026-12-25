@@ -12,6 +12,7 @@ import type { rpcContract } from "./server";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { OwnerThreadPanel, OwnersPanel, OwnersSidebarLabel } from "./owner-panel";
 
 interface Task {
   id: string;
@@ -465,6 +466,20 @@ export default definePluginApp((app) => {
     icon: "GitBranch",
     path: "project-conductor",
     component: ConductorPanel,
+  });
+  app.slots.navPanel({
+    id: "owners",
+    title: "Owners",
+    icon: "UserRound",
+    path: "owners",
+    component: OwnersPanel,
+    experimental_sidebarLabel: OwnersSidebarLabel,
+  });
+  app.slots.threadPanelAction({
+    id: "owner",
+    title: "Project Owner",
+    icon: "UserRound",
+    component: OwnerThreadPanel,
   });
   app.composer.customize({
     id: "project-conductor",

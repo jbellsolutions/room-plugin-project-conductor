@@ -27,15 +27,20 @@ Each part of the loop pattern maps to a Cloudroom feature:
 
 Where a Project Conductor tool is named, use the `room-cli project-conductor ...` CLI equivalent if the tool isn't exposed. `$ROOM_PROJECT_ID` is set inside Cloudroom threads. Otherwise get it from `room-cli status` or `room-cli project list`.
 
-### Running as a Bot (when the Bots plugin is installed)
+### With the Project Conductor Owner (when `project_conductor_owner_context` exists)
 
-If `bots_list` works, give the owner a body. Create a bot `@owner-<slug>` whose purpose is the Outcome plus "Use the project-owner skill. The charter is `.cloudroom/owner/OWNER.md`." Its Home chat becomes the interactive owner thread. Then:
+The plugin gives the owner a body: identity, memory, a Home chat, Needs you cards, Slack, and loops it manages for you. Everything below still applies; the plugin just does the bookkeeping.
 
-- Parked questions go to `bot_ask_user` with 2-4 suggested replies, your default first, so they show under **Needs you** for a one-tap answer. Still record them in the charter.
-- Track work in flight as bot items (`bot_item_create`/`bot_item_update`, `status: "waiting"` with a reason). Send code jobs to `bot_start_worker`, which uses its own worktree.
-- Status reports go out with `bot_slack_post` if the user chose Slack, and the user can steer the owner from Slack.
-- Durable lessons go to bot memory (`bot_memory_append`). The charter stays the source of truth for project state.
-- Heartbeat: keep the Cloud pulse loop when the owner must run while the Mac is off. Bot automations run only while Cloudroom is running on the bot's computer. Otherwise `bot_automation_create` (hourly, or a webhook) can replace the Local pulse and inbox loops, using the same pulse prompt.
+- **Start**: `project_conductor_owner_context` first, every time. If the project has no Owner, create one with `project_conductor_owner_setup` (or `room-cli project-conductor owner create --name <name>`). That writes `.cloudroom/owner/owner.json` (name, @handle, purpose, emoji), `MEMORY.md`, a stub `OWNER.md`, `gate.sh` and `pulse.md`, opens the Owner's Home chat in the sidebar's **Owners** section, and adds the look-around and memory-upkeep loops. The Home chat is the interactive owner thread.
+- **Questions**: park them with `project_conductor_owner_ask` (2-4 suggested replies, your default first). They show as **Needs you** cards in the Owners panel and in Slack; the one-tap answer comes back to the chat that asked. Still record them in the charter.
+- **Work in flight**: `project_conductor_owner_item_create`/`_item_update` (Needs you, Waiting with a reason, In progress, Planned, Closed with a result). Send code jobs to `project_conductor_spawn` with `worktree: true` or `project_conductor_run`.
+- **Memory**: durable lessons and preferences go to `project_conductor_owner_memory_append` (the file `.cloudroom/owner/MEMORY.md`, git-tracked, with Undo). The charter stays the source of truth for project state.
+- **Heartbeat**: create the pulse with `project_conductor_owner_routine` `{kind: "pulse"}` and the inbox with `{kind: "inbox"}` instead of the raw commands in section 3. They are real Cloudroom Loops named `Owner · @handle · pulse`, and their ids land in the charter header. They run **Local** by default, because a Cloud sandbox can't reach this Mac's plugin tools. Pass `placement: "cloud"` when the owner must run while the Mac is off; that pulse then follows the Cloud rules in section 3 and reports Needs you with `room-cli loop report --outcome needs-you --reason "Q: … | Options: a / b"`, which the plugin turns into a card.
+- **Routines**: `project_conductor_owner_routine` `{preset: "standup" | "ci-watch" | "reviewer" | "bug-triage" | "release-notes" | "inbox" | "docs-sync" | "metrics"}` or a custom `{name, prompt, cron | webhook}`. Report-style routines go to the Cloud with no secrets and no Mac access when the project has a GitHub remote.
+- **Reports**: `project_conductor_owner_slack_post` if the user chose Slack. People reach the owner by @handle in Slack, and replies post under its name.
+- Every tool has a CLI twin: `room-cli project-conductor owner status | ask | needs-you | answer | item | memory | suggest | routine | loops`.
+
+Without the plugin, skip this section: the raw loop commands and the charter work on their own.
 
 ## 1. Intake interview (once, in the interactive thread)
 

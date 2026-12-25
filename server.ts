@@ -12,6 +12,7 @@ import {
   type RoomPluginApi,
 } from "@cloudroom-dev/plugin-sdk";
 import { z } from "zod";
+import { OWNER_MIGRATIONS, ownerRpcContract, setupOwner } from "./lib/owner.ts";
 
 const execFileAsync = promisify(execFile) as unknown as (
   file: string,
@@ -88,6 +89,7 @@ const runSchema = z.object({
 });
 
 export const rpcContract = defineRpcContract({
+  ...ownerRpcContract,
   conductor_state: {
     input: z.object({ projectId: z.string() }),
     output: z.object({
@@ -176,6 +178,32 @@ export default async function plugin(room: RoomPluginApi) {
       experimental_schema: z.number().int().min(1).max(12),
       default: 6,
     },
+    slackBotToken: {
+      type: "string",
+      label: "Owner Slack bot token (xoxb-…)",
+      description: "Slack app for project Owners (Socket Mode). Leave empty to turn Slack off.",
+      secret: true,
+      default: "",
+    },
+    slackAppToken: {
+      type: "string",
+      label: "Owner Slack app-level token (xapp-…)",
+      description: "Basic Information → App-Level Tokens, scope connections:write.",
+      secret: true,
+      default: "",
+    },
+    slackAllowedUsers: {
+      type: "string",
+      label: "Who can ask the Owners (Slack member IDs)",
+      description: "Comma-separated U… IDs. Requests run on this computer with your access.",
+      default: "",
+    },
+    slackDefaultOwner: {
+      type: "string",
+      label: "Default Owner handle for Slack DMs",
+      description: "Which Owner answers a DM or a mention that doesn't name one. Empty: the first Owner.",
+      default: "",
+    },
     workerTimeoutMinutes: {
       type: "number",
       label: "Worker timeout (minutes)",
@@ -223,6 +251,7 @@ export default async function plugin(room: RoomPluginApi) {
       updated_at INTEGER NOT NULL
     )`,
     `ALTER TABLE conductor_tasks ADD COLUMN agent TEXT`,
+    ...OWNER_MIGRATIONS,
   ]);
 
   const q = {
@@ -933,7 +962,19 @@ export default async function plugin(room: RoomPluginApi) {
 
   // ---------- hooks, director, loops ----------
 
-  const roomCliBin = () => process.env.ROOM_CLI || "room-cli";
+  const roomCliBin = () => {
+    if (process.env.ROOM_CLI) return process.env.ROOM_CLI;
+    const local = `${homedir()}/.local/bin/room-cli`;
+    return existsSync(local) ? local : "room-cli";
+  };
+  const runRoomCli = async (args: string[], opts: { timeout?: number } = {}) => {
+    const { stdout } = await execFileAsync(roomCliBin(), args, {
+      timeout: opts.timeout ?? 60_000,
+      maxBuffer: 4 * 1024 * 1024,
+      env: process.env,
+    });
+    return String(stdout);
+  };
 
   const runHook = async (projectId: string, event: string, payload: Record<string, unknown>) => {
     try {
@@ -983,14 +1024,7 @@ export default async function plugin(room: RoomPluginApi) {
     return directorThreadId;
   };
 
-  const createLoop = async (args: {
-    projectId: string;
-    name: string;
-    every: string;
-    prompt: string;
-    sourceThreadId?: string | null;
-    signal?: AbortSignal;
-  }) => {
+  const resolveAgent = async (projectId: string, sourceThreadId?: string | null) => {
     let providerId = "";
     let model = "";
     let reasoning = "medium";
@@ -1005,11 +1039,11 @@ export default async function plugin(room: RoomPluginApi) {
         /* try other sources */
       }
     };
-    await readThread(args.sourceThreadId);
+    await readThread(sourceThreadId);
     if (!providerId || !model) {
       try {
         const def: any = await room.sdk.projects.defaultExecutionOptions({
-          projectId: args.projectId,
+          projectId: projectId,
         });
         if (def?.providerId) providerId = providerId || String(def.providerId);
         if (def?.model) model = model || String(def.model);
@@ -1020,7 +1054,7 @@ export default async function plugin(room: RoomPluginApi) {
     }
     if (!providerId || !model) {
       try {
-        const links = await linksFor(args.projectId);
+        const links = await linksFor(projectId);
         await readThread(links.conductor_thread_id);
       } catch {
         /* fall through */
@@ -1029,6 +1063,18 @@ export default async function plugin(room: RoomPluginApi) {
     if (!providerId || !model) {
       throw new Error("Could not resolve a provider/model for the loop. Set a default model or pass a thread.");
     }
+    return { providerId, model, reasoning };
+  };
+
+  const createLoop = async (args: {
+    projectId: string;
+    name: string;
+    every: string;
+    prompt: string;
+    sourceThreadId?: string | null;
+    signal?: AbortSignal;
+  }) => {
+    const { providerId, model, reasoning } = await resolveAgent(args.projectId, args.sourceThreadId);
     // Idempotency: reuse an existing loop with the same name instead of creating duplicates.
     try {
       const { stdout: listOut } = await execFileAsync(
@@ -1127,10 +1173,10 @@ export default async function plugin(room: RoomPluginApi) {
     visibility: TaskKind;
     requestId?: string;
     pluginMetadata?: Record<string, unknown>;
+    worktree?: boolean;
   }) => {
-    const thread = await room.sdk.threads.spawn({
+    const base = {
       projectId: args.projectId,
-      environment: { type: "project-default" },
       prompt: args.prompt,
       title: args.title,
       visibility: args.visibility,
@@ -1140,8 +1186,19 @@ export default async function plugin(room: RoomPluginApi) {
         role: "task",
         ...(args.pluginMetadata ?? {}),
       },
-    });
-    return thread;
+    };
+    if (args.worktree) {
+      try {
+        return await room.sdk.threads.spawn({
+          ...base,
+          environment: { type: "host", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } } },
+        });
+      } catch (error) {
+        // Not a git project, or worktrees unavailable: fall back to the default checkout.
+        room.log.warn(`Worktree spawn failed, using the default checkout: ${String(error)}`);
+      }
+    }
+    return room.sdk.threads.spawn({ ...base, environment: { type: "project-default" } });
   };
 
   const conductorPrompt = (projectName: string, brain: string) =>
@@ -2124,9 +2181,22 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
     return { name: command.name, description: command.description, prompt };
   };
 
+  // ---------- Owner ----------
+
+  const owner = setupOwner({
+    room,
+    runCli: runRoomCli,
+    resolveAgent,
+    projectSource: artifactProjectSource,
+    readText: readWorkspaceText,
+    getSettings: () => settings.get() as any,
+    onSettingsChange: (fn) => settings.onChange(fn as any),
+  });
+
   // ---------- RPC ----------
 
   room.rpc.register(rpcContract, {
+    ...(owner.rpcHandlers as any),
     conductor_state: ({ projectId }) => latestState(projectId),
     conductor_start: async ({ projectId, brief, parentThreadId }) => ({
       runId: await startRun({ projectId, brief, parentThreadId }),
@@ -2144,8 +2214,9 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
   room.cli.register(
     defineCli({
       name: "project-conductor",
-      summary: "Run the per-project conductor: auto-spawn chats/subagents and sync Docs/Sheets",
+      summary: "Run the per-project conductor and its Owner: auto-spawn chats/subagents, sync Docs/Sheets, Needs you, routines",
       commands: {
+        ...(owner.cli as any),
         status: cliCommand({
           summary: "Show project brain, links, conductor thread, and recent runs",
           options: { project: projectOption, json: jsonOption },
@@ -2665,8 +2736,12 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
       title: z.string().trim().min(1).max(140),
       prompt: z.string().trim().min(1).max(12000),
       visibility: z.enum(["visible", "hidden"]).default("visible"),
+      worktree: z
+        .boolean()
+        .default(false)
+        .describe("Run the child in its own git worktree (use for workers that change code)"),
     }),
-    async execute({ title, prompt, visibility }, ctx) {
+    async execute({ title, prompt, visibility, worktree }, ctx) {
       const { project, brain } = await readProjectBrain(ctx.projectId);
       const structure = await readProjectStructure(ctx.projectId, project);
       const cfg = await configFor(ctx.projectId, brain, structure);
@@ -2699,6 +2774,7 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
           kind: visibility,
         }),
         visibility,
+        worktree,
         pluginMetadata: { mode: "manual" },
       });
       return JSON.stringify({ threadId: child.id, visibility, parentThreadId });
@@ -2916,12 +2992,16 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
     "project_conductor_loop_create",
   ];
 
-  room.agents.configure(() => ({
-    tools: toolNames,
-    skills: ["project-conductor"],
-    instructions:
-      "Project Conductor is installed. Use project_conductor_run to split a brief into auto-spawned visible chats and hidden subagents that follow .cloudroom/project.md, rules, specialist agents, skills, and commands. Use project_conductor_doc_* (Google Docs), project_conductor_sheet_* (Google Sheets), project_conductor_artifact_* (Artifacts under .cloudroom/artifacts), project_conductor_loop_create for recurring work, and project_conductor_command for saved commands. Stalled or failed work is escalated to the Director automatically.",
-  }));
+  room.agents.configure((context) => {
+    const fragment = owner.configureFragment(context);
+    const base =
+      "Project Conductor is installed. Use project_conductor_run to split a brief into auto-spawned visible chats and hidden subagents that follow .cloudroom/project.md, rules, specialist agents, skills, and commands. Use project_conductor_doc_* (Google Docs), project_conductor_sheet_* (Google Sheets), project_conductor_artifact_* (Artifacts under .cloudroom/artifacts), project_conductor_loop_create for recurring work, and project_conductor_command for saved commands. Stalled or failed work is escalated to the Director automatically.";
+    return {
+      tools: [...toolNames, ...fragment.tools],
+      skills: ["project-conductor", "project-owner"],
+      instructions: fragment.instructions ? `${base}\n\n${fragment.instructions}` : base,
+    };
+  });
 
   // ---------- background supervisor ----------
 

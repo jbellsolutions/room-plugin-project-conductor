@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+- **Project Owner**: one persistent, Slack-reachable owner per project, folded in from the Bots plugin, which is now retired.
+  - Identity (`owner.json`) and memory (`MEMORY.md`, with Undo) live in `.cloudroom/owner/` and are git-tracked.
+  - Each Owner gets a Home chat in an **Owners** sidebar section, with its Needs you count in the title.
+  - Needs you cards take one-tap replies that route back to the asking chat. Also: Items (Needs you / Waiting / In progress / Planned / Closed) and look-around Suggestions (Do it / Dismiss).
+  - Every schedule is a real Cloudroom Loop named `Owner · @handle · <name>`: pulse, webhook inbox, look around, memory upkeep, and eight routine presets. The plugin keeps no cron of its own.
+  - Cloud by default for report-style routines when the project has a GitHub remote (`--secrets none --no-allow-mac`); Local for jobs that need the Owner's tools. Cloud run reports (`needs-you`) become Needs you cards.
+  - Slack Socket Mode with **Who can ask**: @handle mentions and DMs reach the Owner, replies post as the Owner, and Needs you can be answered in Slack.
+  - New **Owners** panel (identity, On track / At risk / Behind, deadline countdown, Needs you, Work, Suggestions, Loops, Memory, Slack) and a **Project Owner** side panel.
+  - Agent tools `project_conductor_owner_*` and CLI `room-cli project-conductor owner …`, including `owner import-bots` to migrate Bots data.
+- `project_conductor_spawn` takes `worktree: true` to run a child in its own managed worktree.
+- The project-owner skill uses the Owner tools when the plugin is present and still works without it.
+
+## Unreleased (folded into 0.3.0)
 
 - Add the Project Owner agent skill (`skills/project-owner`): a persistent owner built on Cloudroom Loops. It runs one intake interview, writes a charter in `.cloudroom/owner/OWNER.md`, creates a Cloud or Local Owner pulse loop with a zero-cost gate script (`scripts/owner-gate.sh`) and self-pacing via `room-cli loop report --next`, offers an optional webhook Owner inbox, escalates to the Director, and ships with verification.
 

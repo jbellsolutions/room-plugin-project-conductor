@@ -13,6 +13,7 @@ A Cloudroom plugin that gives every project a Claude Code-style project structur
   - **Sheets** — Google Sheets task board, serialized to avoid duplicate rows
   - **Artifacts** — durable deliverables under `.cloudroom/artifacts/`
 - **Automatic loops** — recurring work from the planner becomes Cloudroom Loops; loop creation is name-idempotent.
+- **Project Owner** (0.3.0) — one persistent, Slack-reachable owner per project: identity and memory in git, Needs you cards with one-tap replies, Items, Suggestions, and routines that are real Cloudroom Loops. See [Project Owner](#project-owner).
 - **Director escalation** — failed tasks, failed runs, and stalled active tasks message the Director so work gets unblocked.
 - **Lifecycle hooks** — optional bash scripts for run/task events.
 - **Portable** — no hardcoded project paths; works on any Cloudroom project and installs from local path, Git, or the Cloudroom Plugins page.
@@ -65,6 +66,91 @@ The skill covers scoping, ownership, dependencies, delegation, progress tracking
 ### Project Owner skill
 
 [`skills/project-owner`](skills/project-owner/SKILL.md) turns an agent into a persistent project owner built on Cloudroom Loops. It interviews you once and writes a charter (`.cloudroom/owner/OWNER.md`). Then it creates an **Owner pulse** loop (Cloud or Local) that wakes itself on a schedule, skips runs at zero model cost via a gate script when nothing changed, paces itself with `room-cli loop report --next`, unsticks stalled runs, escalates to the Director, and keeps pushing to a shipped, verified result by the deadline. An optional webhook **Owner inbox** loop reacts to PRs, CI and tracker events. Install it the same way: copy the whole folder (it includes `scripts/owner-gate.sh`) into `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), or a project's `.cloudroom/skills/`.
+
+## Project Owner
+
+Give a project one persistent teammate. Open **Owners** in the sidebar, name it, and say what it owns.
+
+- **Identity and memory live in the repo**: `.cloudroom/owner/owner.json` (name, @handle, purpose, emoji) and `.cloudroom/owner/MEMORY.md`, git-tracked. Edits there win. The panel keeps the last 30 memory versions for **Undo**.
+- **Home chat**: each Owner gets a chat in the sidebar's **Owners** section. Its title carries the Needs you count, for example `🦊 Scout · 2 need you`. Its agent gets identity, memory and open items in its instructions, plus the `project-owner` skill.
+- **Needs you first**: the Owner asks with 2-4 suggested replies. You tap one in the panel or reply in Slack, and the answer goes back to the chat that asked.
+- **Items**: Needs you, Waiting, In progress, Planned, Closed.
+- **Suggestions**: a read-only look-around loop proposes next steps. **Do it** sends the step to the Owner; **Dismiss** removes it.
+- **Every schedule is a Cloudroom Loop** named `Owner · @handle · <name>`: pulse, webhook inbox, look around, memory upkeep, and eight routine presets (Standup, CI Watch, Reviewer, Bug Triage, Release Notes, Inbox, Docs Sync, Metrics). The plugin keeps no cron of its own. The panel shows each loop's next run and last `loop report` outcome, with Run, Pause and Delete.
+- **Where loops run**: report-style routines run in the **Cloud** when the project has a GitHub remote (`--secrets none --no-allow-mac`). Jobs that need the Owner's tools (pulse, inbox, look around, memory upkeep) run **Local**, because a Cloud sandbox can't reach the plugin on your Mac. A Cloud run asks through `room-cli loop report --outcome needs-you --reason "Q: … | Options: a / b"`, and the plugin turns that into a Needs you card.
+- **Workers** reuse `project_conductor_spawn` (`worktree: true`) and `project_conductor_run`.
+
+Agent tools: `project_conductor_owner_setup`, `_context`, `_ask`, `_item_create`, `_item_update`, `_memory_append`, `_memory_write`, `_suggestions_set`, `_routine`, `_loops`, `_slack_post`. CLI twins:
+
+```sh
+room-cli project-conductor owner create --name Scout --emoji 🦊 --purpose "Ship the Safari fix by Friday"
+room-cli project-conductor owner status
+room-cli project-conductor owner needs-you --option Yes --option No "Merge PR #12?"
+room-cli project-conductor owner answer 3 Yes
+room-cli project-conductor owner routine --preset standup
+room-cli project-conductor owner loops
+room-cli project-conductor owner import-bots --dry-run   # move data from the retired Bots plugin
+```
+
+### Slack (optional, 5 minutes)
+
+Slack uses **Socket Mode**: Cloudroom dials out to Slack, so no public URL is needed. Mention an Owner by handle (`@Cloudroom scout what failed in CI?`) or DM the app. Replies post under the Owner's name and emoji. Needs you questions post to the Owner's channel, and a reply in that Slack thread answers them (a number picks an option).
+
+1. Go to <https://api.slack.com/apps> → **Create New App** → **From a manifest**, pick your workspace and paste:
+
+```yaml
+display_information:
+  name: Cloudroom
+  description: Your Cloudroom project owners
+features:
+  bot_user:
+    display_name: Cloudroom
+    always_online: true
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - chat:write.customize
+      - channels:history
+      - groups:history
+      - im:history
+      - im:read
+      - im:write
+      - reactions:write
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.channels
+      - message.groups
+      - message.im
+  interactivity:
+    is_enabled: false
+  socket_mode_enabled: true
+```
+
+2. **Install to Workspace**, then copy the **Bot User OAuth Token** (`xoxb-…`).
+3. **Basic Information → App-Level Tokens → Generate**, scope `connections:write`. Copy it (`xapp-…`).
+4. Put both in **Settings → Plugins → Project Conductor**, plus your Slack member ID under **Who can ask** (Slack profile → ⋯ → Copy member ID). Or run:
+
+```sh
+room-cli plugin config project-conductor set slackBotToken xoxb-…
+room-cli plugin config project-conductor set slackAppToken xapp-…
+room-cli plugin config project-conductor set slackAllowedUsers U0123ABCD
+room-cli plugin config project-conductor set slackDefaultOwner scout   # who answers un-addressed DMs
+```
+
+5. Invite the app to a channel (`/invite @Cloudroom`).
+
+People not on **Who can ask** get a private note with their member ID, so you can add them. Their requests run on your computer with your access, so add only people you'd trust at your keyboard.
+
+### What the sidebar can't do yet
+
+SDK 0.6.65 has no per-row badge API and no nested rows under a plugin's nav entry. So the per-owner badge is the Needs you count in the Home chat's title, inside the **Owners** thread section. The total shows next to **Owners** in the sidebar. **Project Owner** is also available as a side panel next to any chat.
 
 ## Project structure
 

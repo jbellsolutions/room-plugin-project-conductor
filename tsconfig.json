@@ -18,13 +18,15 @@
       ]
     },
     "noEmit": true,
-    "skipLibCheck": false
+    "skipLibCheck": false,
+    "allowImportingTsExtensions": true
   },
   "include": [
-    "server.ts",
     "app.tsx",
+    "owner-panel.tsx",
     "components",
+    "hooks",
     "lib",
-    "hooks"
+    "server.ts"
   ]
 }
