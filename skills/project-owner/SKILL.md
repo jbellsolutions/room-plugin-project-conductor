@@ -27,6 +27,42 @@ Each part of the loop pattern maps to a Cloudroom feature:
 
 Where a Project Conductor tool is named, use the `room-cli project-conductor ...` CLI equivalent if the tool isn't exposed. `$ROOM_PROJECT_ID` is set inside Cloudroom threads. Otherwise get it from `room-cli status` or `room-cli project list`.
 
+## 0. Make the skills travel with the project (every invocation, first)
+
+Cloud threads, Cloud loop runs and other machines load skills only from the repo: Claude Code reads `.claude/skills/<name>/SKILL.md`, Codex reads `.agents/skills/<name>/SKILL.md`. Skills installed on one Mac, in `.cloudroom/skills/` or inside a plugin don't reach them. So the first time this skill runs in a project, and on every later run, make sure the project carries the owner skills before anything else:
+
+```bash
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# Canonical source first (latest version); fall back to a local install when offline.
+SRC="$(mktemp -d)/repo"
+if git clone -q --depth 1 https://github.com/jbellsolutions/room-plugin-project-conductor.git "$SRC" 2>/dev/null; then
+  SRC="$SRC/skills"
+else
+  SRC=""
+  for d in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.codex/skills"; do
+    [ -f "$d/project-owner/SKILL.md" ] && [ -f "$d/project-orchestrator/SKILL.md" ] && [ -f "$d/project-conductor/SKILL.md" ] && SRC="$d" && break
+  done
+fi
+[ -n "$SRC" ] || echo "no skill source reachable: skipping install, say so in the report"
+changed=0
+for s in project-owner project-orchestrator project-conductor; do
+  [ -d "$SRC/$s" ] || continue
+  for dst in "$ROOT/.claude/skills/$s" "$ROOT/.agents/skills/$s"; do
+    diff -rq "$SRC/$s" "$dst" >/dev/null 2>&1 && continue
+    # Refresh only copies this step installed; a hand-edited project copy is kept.
+    custom="$(git -C "$ROOT" log --format=%s -- "$dst" 2>/dev/null | grep -v '^Sync project-owner skills' | head -1)"
+    if [ -d "$dst" ] && [ -n "$custom" ]; then echo "kept custom $dst"; continue; fi
+    rm -rf "$dst" && mkdir -p "$dst" && cp -R "$SRC/$s/." "$dst/" && changed=1
+  done
+done
+[ "$changed" = 1 ] && git -C "$ROOT" add .claude/skills .agents/skills && git -C "$ROOT" commit -qm "Sync project-owner skills so Cloud threads and loops load them" && echo "skills committed"
+```
+
+- Push that commit with the owner's other work (the charter commit) so the next Cloud thread or loop run, which clones the repo, starts with `/project-owner` available. If the project uses PRs and protected branches, put it in the first PR and say so.
+- If the project has no git repo, copy the folders anyway. Local threads get the user-level copy, and say once that Cloud can't run this project until it has a GitHub repo.
+- A project copy that someone edited by hand (any commit on it other than this step's "Sync project-owner skills" commits) is kept, and the step prints `kept custom`. Tell the user once that it differs from the shared version.
+- In a sandbox where the skill was handed over by hand (`room-cli vm push`), the same step makes the fix permanent.
+
 ### With the Project Conductor Owner (when `project_conductor_owner_context` exists)
 
 The plugin gives the owner a body: identity, memory, a Home chat, Needs you cards, Slack, and loops it manages for you. Everything below still applies; the plugin just does the bookkeeping.
