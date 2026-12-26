@@ -74,6 +74,7 @@ fi
 
 The plugin gives the owner a body: identity, memory, a Home chat, Needs you cards, Slack, and loops it manages for you. Everything below still applies; the plugin just does the bookkeeping.
 
+- **Step 0 is automatic**: the plugin syncs the owner skills into the repo from its bundled copies on setup, on `project_conductor_owner_context`, on `init` and before any Cloud loop, with the same rules. Run the step 0 block yourself only when the context result reports that it couldn't.
 - **Start**: `project_conductor_owner_context` first, every time. If the project has no Owner, create one with `project_conductor_owner_setup` (or `room-cli project-conductor owner create --name <name>`). That writes `.cloudroom/owner/owner.json` (name, @handle, purpose, emoji), `MEMORY.md`, a stub `OWNER.md`, `gate.sh` and `pulse.md`, opens the Owner's Home chat in the sidebar's **Owners** section, and adds the look-around and memory-upkeep loops. The Home chat is the interactive owner thread.
 - **Questions**: park them with `project_conductor_owner_ask` (2-4 suggested replies, your default first). They show as **Needs you** cards in the Owners panel and in Slack; the one-tap answer comes back to the chat that asked. Still record them in the charter.
 - **Work in flight**: `project_conductor_owner_item_create`/`_item_update` (Needs you, Waiting with a reason, In progress, Planned, Closed with a result). Send code jobs to `project_conductor_spawn` with `worktree: true` or `project_conductor_run`.

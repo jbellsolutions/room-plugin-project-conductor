@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { createFakePluginHost, makePluginAgentConfigurationContext, makeThreadResponse } from "@cloudroom-dev/plugin-sdk/testing";
 import plugin from "../server.ts";
 import { GATE_SCRIPT, parseCharter, parseNeedsYouReason } from "../lib/owner-presets.ts";
 import { routeSlackText } from "../lib/slack.ts";
+import { SYNC_MESSAGE, bundledSkillsDir, ensureOwnerSkills, ensurePushedForCloud } from "../lib/skills-sync.ts";
 
 const projectId = "proj_owner";
 const workspace = "/owned";
@@ -60,8 +61,32 @@ if (args[0] === "loop" && args[1] === "create") {
   };
 }
 
-async function setup(t, { gitRemoteUrl = "https://github.com/acme/web.git", runs } = {}) {
+// A real checkout with a bare "origin", so the skills commit and push run for real.
+function gitRepo(t, { remote = true } = {}) {
+  const base = mkdtempSync(join(tmpdir(), "owner-git-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const g = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const ws = join(base, "work");
+  mkdirSync(ws);
+  g(ws, "init", "-q", "-b", "main");
+  g(ws, "config", "user.email", "test@example.com");
+  g(ws, "config", "user.name", "Test");
+  writeFileSync(join(ws, "README.md"), "hi\n");
+  g(ws, "add", "README.md");
+  g(ws, "commit", "-qm", "init");
+  const origin = join(base, "origin.git");
+  if (remote) {
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    g(ws, "remote", "add", "origin", origin);
+    g(ws, "push", "-q", "-u", "origin", "main");
+    g(ws, "remote", "set-head", "origin", "main");
+  }
+  return { ws, origin, base, g, log: (cwd = ws) => g(cwd, "log", "--format=%s").split("\n") };
+}
+
+async function setup(t, { gitRemoteUrl = "https://github.com/acme/web.git", runs, ws } = {}) {
   const cli = fakeRoomCli(t, { runs });
+  const workspace = ws ?? "/owned";
   const files = new Map([[workspace + "/.cloudroom/project.md", "# Owned project"]]);
   const spawned = [];
   const sent = [];
@@ -79,6 +104,10 @@ async function setup(t, { gitRemoteUrl = "https://github.com/acme/web.git", runs
         read: async ({ path }) => read(path),
         write: async ({ path, content }) => {
           files.set(path, content);
+          if (ws) {
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, content);
+          }
         },
         listPaths: async () => ({ paths: [] }),
       },
@@ -106,6 +135,7 @@ async function setup(t, { gitRemoteUrl = "https://github.com/acme/web.git", runs
     },
   });
   function read(path) {
+    if (!files.has(path) && ws && existsSync(path)) return { content: readFileSync(path, "utf8"), contentEncoding: "utf8" };
     if (!files.has(path)) throw new Error("No such file: " + path);
     return { content: files.get(path), contentEncoding: "utf8" };
   }
@@ -120,7 +150,7 @@ async function setup(t, { gitRemoteUrl = "https://github.com/acme/web.git", runs
   return { api, files, spawned, sent, updated, cli, tool, create };
 }
 
-const f = (rel) => `${workspace}/.cloudroom/owner/${rel}`;
+const f = (rel, ws = "/owned") => `${ws}/.cloudroom/owner/${rel}`;
 
 test("creating an Owner writes git-tracked identity, memory and charter, a Home chat in Owners, and Local loops", async (t) => {
   const { create, files, spawned, cli } = await setup(t);
@@ -183,7 +213,8 @@ test("ask_user becomes a Needs you card; a one-tap answer returns to the asking 
 });
 
 test("routines are real loops: presets go Cloud with a GitHub remote, least privilege; pulse stays Local", async (t) => {
-  const { create, tool, cli, files } = await setup(t);
+  const repo = gitRepo(t);
+  const { create, tool, cli, files } = await setup(t, { ws: repo.ws });
   await create();
   const standup = JSON.parse(await tool("project_conductor_owner_routine", { preset: "standup" }));
   assert.equal(standup.cloud, true);
@@ -205,7 +236,9 @@ test("routines are real loops: presets go Cloud with a GitHub remote, least priv
   assert.match(byName("pulse").prompt, /gate\.sh/);
   assert.ok(byName("Deploy check").args.includes("--webhook"));
   // The pulse loop id lands in the charter header for the gate and resume.
-  assert.match(files.get(f("OWNER.md")), new RegExp(`pulse_loop_id: ${pulse.loopId}`));
+  assert.match(files.get(f("OWNER.md", repo.ws)), new RegExp(`pulse_loop_id: ${pulse.loopId}`));
+  // The skills commit reached origin before the Cloud loop was created.
+  assert.equal(repo.log(repo.origin)[0], SYNC_MESSAGE);
   // Same name again: no duplicate loop.
   const again = JSON.parse(await tool("project_conductor_owner_routine", { preset: "standup" }));
   assert.equal(again.loopId, standup.loopId);
@@ -219,7 +252,8 @@ test("no GitHub remote: presets fall back to Local", async (t) => {
 });
 
 test("a Cloud run's needs-you report becomes a Needs you card with its suggested replies, once", async (t) => {
-  const { api, create, tool, cli } = await setup(t);
+  const repo = gitRepo(t);
+  const { api, create, tool, cli } = await setup(t, { ws: repo.ws });
   await create();
   const ci = JSON.parse(await tool("project_conductor_owner_routine", { preset: "ci-watch" }));
   cli.setRuns({ [ci.loopId]: [
@@ -341,6 +375,135 @@ test("import-bots skips a project with no workspace folder instead of failing", 
   assert.match(JSON.parse(r.stdout).projects[0].skipped, /No Owner created/);
   const st = await api.callRpc("owner_state", { projectId: "proj_personal" });
   assert.equal(st.owner, null);
+});
+
+// ---------- owner skills travel with the repo ----------
+
+const SIX = [".claude/skills/project-owner", ".claude/skills/project-orchestrator", ".claude/skills/project-conductor", ".agents/skills/project-owner", ".agents/skills/project-orchestrator", ".agents/skills/project-conductor"].sort();
+
+test("skills sync: fresh install commits both folders, only those paths, and leaves other staged work staged", async (t) => {
+  const { ws, g, log } = gitRepo(t, { remote: false });
+  writeFileSync(join(ws, "wip.txt"), "mine\n");
+  g(ws, "add", "wip.txt");
+  const r = await ensureOwnerSkills(ws);
+  assert.deepEqual(r.written.sort(), SIX);
+  assert.equal(r.git, true);
+  assert.ok(r.commit);
+  assert.deepEqual(log(), [SYNC_MESSAGE, "init"]);
+  const files = g(ws, "show", "--name-only", "--format=", "HEAD").split("\n");
+  assert.ok(files.every((p) => p.startsWith(".claude/skills/") || p.startsWith(".agents/skills/")));
+  assert.ok(files.includes(".claude/skills/project-owner/SKILL.md") && files.includes(".agents/skills/project-owner/scripts/owner-gate.sh"));
+  assert.equal(g(ws, "status", "--porcelain", "--", "wip.txt"), "A  wip.txt");
+  assert.equal(readFileSync(join(ws, ".agents/skills/project-owner/SKILL.md"), "utf8"), readFileSync(join(bundledSkillsDir(), "project-owner/SKILL.md"), "utf8"));
+});
+
+test("skills sync: already in sync makes no commit", async (t) => {
+  const { ws, g } = gitRepo(t, { remote: false });
+  await ensureOwnerSkills(ws);
+  const head = g(ws, "rev-parse", "HEAD");
+  const r = await ensureOwnerSkills(ws);
+  assert.deepEqual([r.written, r.kept, r.commit], [[], [], null]);
+  assert.equal(g(ws, "rev-parse", "HEAD"), head);
+});
+
+test("skills sync: a hand-edited copy is kept, committed or not", async (t) => {
+  const { ws, g, log } = gitRepo(t, { remote: false });
+  await ensureOwnerSkills(ws);
+  writeFileSync(join(ws, ".claude/skills/project-owner/SKILL.md"), "# my owner\n");
+  g(ws, "commit", "-qam", "Tune the owner skill");
+  writeFileSync(join(ws, ".agents/skills/project-conductor/SKILL.md"), "# uncommitted edit\n");
+  const r = await ensureOwnerSkills(ws);
+  assert.deepEqual(r.kept.sort(), [".agents/skills/project-conductor", ".claude/skills/project-owner"]);
+  assert.deepEqual([r.written, r.commit], [[], null]);
+  assert.equal(readFileSync(join(ws, ".claude/skills/project-owner/SKILL.md"), "utf8"), "# my owner\n");
+  assert.equal(log()[0], "Tune the owner skill");
+});
+
+test("skills sync: a stale copy from an earlier sync is refreshed with a new Sync commit", async (t) => {
+  const { ws, base, log } = gitRepo(t, { remote: false });
+  const src = join(base, "skills");
+  cpSync(bundledSkillsDir(), src, { recursive: true });
+  await ensureOwnerSkills(ws, { skillsDir: src });
+  writeFileSync(join(src, "project-owner/SKILL.md"), readFileSync(join(src, "project-owner/SKILL.md"), "utf8") + "\nNew rule.\n");
+  rmSync(join(src, "project-owner/scripts"), { recursive: true });
+  const r = await ensureOwnerSkills(ws, { skillsDir: src });
+  assert.deepEqual(r.written.sort(), [".agents/skills/project-owner", ".claude/skills/project-owner"]);
+  assert.deepEqual(log(), [SYNC_MESSAGE, SYNC_MESSAGE, "init"]);
+  assert.match(readFileSync(join(ws, ".claude/skills/project-owner/SKILL.md"), "utf8"), /New rule\./);
+  assert.equal(existsSync(join(ws, ".claude/skills/project-owner/scripts")), false);
+});
+
+test("skills sync: a project without git gets the folders, no commit", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "owner-nogit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = await ensureOwnerSkills(dir);
+  assert.deepEqual([r.written.sort(), r.git, r.commit, r.error], [SIX, false, null, undefined]);
+  assert.ok(existsSync(join(dir, ".agents/skills/project-orchestrator/SKILL.md")));
+  assert.deepEqual(await ensurePushedForCloud(dir), { ok: false, reason: "Cloud needs a GitHub repo, and this project isn't a git repo" });
+});
+
+test("cloud readiness: pushes only our own sync commits, never someone else's unpushed work", async (t) => {
+  const { ws, origin, g, log } = gitRepo(t);
+  await ensureOwnerSkills(ws);
+  assert.deepEqual(await ensurePushedForCloud(ws), { ok: true, pushed: true });
+  assert.equal(log(origin)[0], SYNC_MESSAGE);
+  assert.deepEqual(await ensurePushedForCloud(ws), { ok: true, pushed: false });
+  writeFileSync(join(ws, "feature.txt"), "x\n");
+  g(ws, "add", "feature.txt");
+  g(ws, "commit", "-qm", "Half-done feature");
+  const r = await ensurePushedForCloud(ws);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /other unpushed commits/);
+  assert.equal(log(origin)[0], SYNC_MESSAGE);
+});
+
+test("a Cloud routine falls back to Local, and says why, when the skills commit can't be pushed", async (t) => {
+  const repo = gitRepo(t);
+  // Someone else pushed to main, so our push would not be a fast-forward.
+  const other = join(repo.base, "other");
+  execFileSync("git", ["clone", "-q", repo.origin, other]);
+  repo.g(other, "-c", "user.email=o@example.com", "-c", "user.name=Other", "commit", "-q", "--allow-empty", "-m", "Someone else's work");
+  repo.g(other, "push", "-q", "origin", "main");
+  const { api, create, tool, cli } = await setup(t, { ws: repo.ws });
+  await create();
+  const r = JSON.parse(await tool("project_conductor_owner_routine", { preset: "standup" }));
+  assert.equal(r.cloud, false);
+  assert.match(r.placementNote, /^Runs Local instead of Cloud: pushing the skills commit to origin\/main failed/);
+  const args = cli.calls().find((c) => c.args.includes("Owner · @scout · Standup")).args;
+  assert.ok(!args.includes("--cloud") && args.includes("--permission-mode"));
+  const st = await api.callRpc("owner_state", { projectId });
+  assert.match(st.owner.loops.find((l) => l.preset === "standup").placementNote, /failed/);
+  assert.equal(repo.log(repo.origin)[0], "Someone else's work");
+});
+
+test("owner create in a project without git copies the skills and says once that Cloud needs a GitHub repo", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "owner-nogit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { api, create, tool } = await setup(t, { ws: dir });
+  const r = await create();
+  assert.match(r.skills, /Owner skills copied to/);
+  assert.match(r.skills, /Cloud needs a GitHub repo/);
+  assert.ok(existsSync(join(dir, ".claude/skills/project-owner/SKILL.md")));
+  let st = await api.callRpc("owner_state", { projectId });
+  assert.match(st.owner.notice, /Cloud needs a GitHub repo/);
+  await api.callRpc("owner_notice_dismiss", { projectId });
+  rmSync(join(dir, ".claude"), { recursive: true });
+  await new Promise((res) => setTimeout(res, 5));
+  const routine = JSON.parse(await tool("project_conductor_owner_routine", { preset: "metrics", placement: "cloud" }));
+  assert.equal(routine.cloud, false);
+  st = await api.callRpc("owner_state", { projectId });
+  assert.equal(st.owner.notice, null);
+  assert.ok(existsSync(join(dir, ".claude/skills/project-owner/SKILL.md")));
+});
+
+test("owner_context syncs the skills when they changed, and stays quiet when they didn't", async (t) => {
+  const repo = gitRepo(t, { remote: false });
+  const { create, tool } = await setup(t, { ws: repo.ws });
+  await create();
+  assert.deepEqual(repo.log(), [SYNC_MESSAGE, "init"]);
+  const ctx = JSON.parse(await tool("project_conductor_owner_context", {}));
+  assert.equal(ctx.skills, undefined);
+  assert.deepEqual(repo.log(), [SYNC_MESSAGE, "init"]);
 });
 
 test("charter and reason parsing", () => {

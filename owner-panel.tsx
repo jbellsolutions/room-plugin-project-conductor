@@ -38,6 +38,7 @@ interface Loop {
   lastReason: string | null;
   lastThreadId: string | null;
   error: string | null;
+  placementNote: string | null;
 }
 interface Owner {
   projectId: string;
@@ -67,6 +68,7 @@ interface Owner {
   suggestions: { id: string; text: string; createdAt: number }[];
   loops: Loop[];
   hasGithub: boolean;
+  notice: string | null;
 }
 interface Preset {
   id: string;
@@ -387,6 +389,7 @@ function Loops({ owner, presets, rpc, onOpen, onError, reload }: { owner: Owner;
                 </Pill>
                 {l.enabled === false ? <Pill tone="border-border bg-muted text-muted-foreground">Paused</Pill> : null}
               </div>
+              {l.placementNote ? <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{l.placementNote}</p> : null}
               <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span>{l.webhookUrl ? "Webhook" : l.cron ?? "—"}</span>
                 <span>Next: {l.enabled === false ? "paused" : rel(l.nextRunAt)}</span>
@@ -604,6 +607,15 @@ export function OwnerView({ projectId, compact = false }: { projectId: string; c
         <div className="flex items-start justify-between gap-2 rounded-md border border-red-500/40 bg-red-500/10 p-2 text-xs text-red-700 dark:text-red-300">
           <span className="whitespace-pre-wrap">{error}</span>
           <button onClick={() => setError(null)}>
+            <Icon name="X" className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+
+      {owner.notice ? (
+        <div className="flex items-start justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
+          <span>{owner.notice}</span>
+          <button onClick={() => rpc.call("owner_notice_dismiss", { projectId }).catch(onError)} aria-label="Dismiss">
             <Icon name="X" className="size-3.5" />
           </button>
         </div>

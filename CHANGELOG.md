@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- **Owner skills travel with the repo.** Cloud threads and Cloud loop runs load skills only from the repo, so the plugin now copies `project-owner`, `project-orchestrator` and `project-conductor` from its bundled `skills/` into `.claude/skills/` (Claude Code) and `.agents/skills/` (Codex), and commits only those paths as "Sync project-owner skills so Cloud threads and loops load them". It runs on `owner create` / `project_conductor_owner_setup`, `project_conductor_owner_context` (commits only when something changed), `project-conductor init`, and before any Cloud loop. Same rules as step 0 of the skill: a hand-edited copy (last commit not a Sync commit, or uncommitted edits) is kept, other staged changes are left alone, and projects without git get the folders without a commit plus a one-time "Cloud needs a GitHub repo" notice.
+- **Cloud loops only when the repo has the skills.** Before creating a Cloud loop, the plugin pushes the Sync commit as a fast-forward to the branch Cloud runs clone. It never force-pushes and never pushes other unpushed work. If it can't push (no git, no upstream, wrong branch, diverged, protected, or other unpushed commits), the loop is created Local instead, and the reason shows on the loop in the Owners panel and in the tool result.
+
 ## 0.3.0
 
 - **Project Owner**: one persistent, Slack-reachable owner per project, folded in from the Bots plugin, which is now retired.

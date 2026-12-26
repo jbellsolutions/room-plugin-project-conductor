@@ -26,6 +26,7 @@ import {
   type OwnerIdentity,
   type OwnerLoopKind,
 } from "./owner-presets.ts";
+import { ensureOwnerSkills, ensurePushedForCloud, type SkillSyncResult } from "./skills-sync.ts";
 import { SlackApi, routeSlackText, runSocketMode, toSlackText, type SlackMessageEvent } from "./slack.ts";
 
 export const ITEM_STATUSES = ["needs_you", "waiting", "in_progress", "planned", "closed"] as const;
@@ -51,6 +52,7 @@ interface OwnerRow {
   last_activity_at: number;
   last_upkeep_at: number;
   charter_json: string;
+  notice: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -83,6 +85,7 @@ interface LoopRow {
   webhook_url: string | null;
   status_json: string | null;
   status_at: number;
+  placement_note: string | null;
   created_at: number;
 }
 
@@ -127,6 +130,7 @@ const loopOut = z.object({
   lastReason: z.string().nullable(),
   lastThreadId: z.string().nullable(),
   error: z.string().nullable(),
+  placementNote: z.string().nullable(),
 });
 const ownerSummary = z.object({
   projectId: z.string(),
@@ -168,6 +172,7 @@ export const ownerRpcContract = {
           suggestions: z.array(z.object({ id: z.string(), text: z.string(), createdAt: z.number() })),
           loops: z.array(loopOut),
           hasGithub: z.boolean(),
+          notice: z.string().nullable(),
         })
         .nullable(),
       presets: z.array(z.object({ id: z.string(), name: z.string(), emoji: z.string(), description: z.string(), cloudOk: z.boolean() })),
@@ -183,7 +188,7 @@ export const ownerRpcContract = {
       lookAround: z.boolean().default(true),
       memoryUpkeep: z.boolean().default(true),
     }),
-    output: z.object({ homeThreadId: z.string().nullable(), loops: z.array(z.string()), errors: z.array(z.string()) }),
+    output: z.object({ homeThreadId: z.string().nullable(), loops: z.array(z.string()), errors: z.array(z.string()), skills: z.string().nullable().optional() }),
   },
   owner_update: {
     input: z.object({
@@ -212,8 +217,9 @@ export const ownerRpcContract = {
       webhook: z.boolean().default(false),
       placement: placement.default("auto"),
     }),
-    output: z.object({ loopId: z.string().nullable(), webhookUrl: z.string().nullable(), cloud: z.boolean(), output: z.string() }),
+    output: z.object({ loopId: z.string().nullable(), webhookUrl: z.string().nullable(), cloud: z.boolean(), output: z.string(), placementNote: z.string().nullable().optional() }),
   },
+  owner_notice_dismiss: { input: z.object({ projectId: z.string() }), output: ok },
   owner_loop_action: { input: z.object({ projectId: z.string(), loopId: z.string(), action: z.enum(["run", "pause", "resume", "delete"]) }), output: ok },
 } as const;
 
@@ -297,6 +303,9 @@ export const OWNER_MIGRATIONS = [
       created_at INTEGER NOT NULL
     )`,
     `CREATE TABLE IF NOT EXISTS owner_ingested (run_key TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+    // 0.3.1: why a loop runs Local instead of Cloud, and a one-time notice for the panel.
+    `ALTER TABLE owner_loops ADD COLUMN placement_note TEXT`,
+    `ALTER TABLE owners ADD COLUMN notice TEXT`,
 ];
 
 export function setupOwner(deps: OwnerDeps) {
@@ -530,18 +539,69 @@ export function setupOwner(deps: OwnerDeps) {
     else await askHome(o, text);
   };
 
+  // ---------- owner skills travel with the repo (Cloud threads and loops load skills only from it) ----------
+  const lastSkillSync = new Map<string, number>();
+  const setNotice = (projectId: string, notice: string) => {
+    db.prepare(`UPDATE owners SET notice = ? WHERE project_id = ?`).run(notice, projectId);
+    publish(projectId);
+  };
+  /** Copies and commits the owner skills when they changed. Returns a one-line summary for tool results. */
+  const syncSkills = async (projectId: string, opts: { force?: boolean } = {}): Promise<{ result: SkillSyncResult | null; summary: string | null }> => {
+    if (!opts.force && now() - (lastSkillSync.get(projectId) ?? 0) < 30_000) return { result: null, summary: null };
+    lastSkillSync.set(projectId, now());
+    let path: string;
+    try {
+      path = (await deps.projectSource(projectId)).source.path;
+    } catch (error) {
+      return { result: null, summary: `Owner skills not synced: ${String((error as Error)?.message ?? error)}` };
+    }
+    const r = await ensureOwnerSkills(path);
+    const parts: string[] = [];
+    if (r.written.length) parts.push(r.commit ? `Owner skills synced to ${r.written.join(", ")} (commit ${r.commit}).` : `Owner skills copied to ${r.written.join(", ")}.`);
+    if (r.error) parts.push(r.error);
+    // Say these once: the flag lives in kv so a dismissed notice stays dismissed.
+    const notes: string[] = [];
+    if (!r.git && !r.error && !(await room.storage.kv.get<boolean>(`notice-nogit:${projectId}`))) {
+      await room.storage.kv.set(`notice-nogit:${projectId}`, true);
+      notes.push("Cloud needs a GitHub repo: this project isn't a git repo, so Cloud threads and loops can't load the owner skills. Its loops run Local.");
+    }
+    for (const k of r.kept) {
+      if (await room.storage.kv.get<boolean>(`notice-kept:${projectId}:${k}`)) continue;
+      await room.storage.kv.set(`notice-kept:${projectId}:${k}`, true);
+      notes.push(`Kept your edited ${k}; it differs from the shared version.`);
+    }
+    if (notes.length && getOwner(projectId)) setNotice(projectId, notes.join(" "));
+    parts.push(...notes);
+    return { result: r, summary: parts.length ? parts.join(" ") : null };
+  };
+
   // ---------- loops (real Cloudroom Loops via room-cli) ----------
   const hasGithub = (project: any) => /github\.com[:/]/i.test(String(project?.gitRemoteUrl ?? ""));
   const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
   const createLoop = async (projectId: string, a: { kind: OwnerLoopKind; name: string; prompt: string; cron?: string; webhook?: boolean; placement: LoopPlacement; cloudOk: boolean; preset?: string | null; threadId?: string | null }) => {
     const o = mustOwner(projectId);
-    const { project } = await deps.projectSource(projectId);
-    const cloud = a.placement === "cloud" || (a.placement === "auto" && a.cloudOk && hasGithub(project));
-    if (cloud && !hasGithub(project)) throw new Error("A Cloud loop needs the project to have a GitHub remote.");
+    const { project, source } = await deps.projectSource(projectId);
     const name = loopName(o.handle, a.name);
     const existing = db.prepare(`SELECT * FROM owner_loops WHERE project_id = ? AND name = ?`).get(projectId, name) as LoopRow | undefined;
-    if (existing) return { loopId: existing.loop_id, webhookUrl: existing.webhook_url, cloud: !!existing.cloud, output: `Loop already exists: ${existing.loop_id}` };
+    if (existing) return { loopId: existing.loop_id, webhookUrl: existing.webhook_url, cloud: !!existing.cloud, output: `Loop already exists: ${existing.loop_id}`, placementNote: existing.placement_note };
+    let cloud = a.placement === "cloud" || (a.placement === "auto" && a.cloudOk && hasGithub(project));
+    let placementNote: string | null = null;
+    if (cloud) {
+      // A Cloud run clones the repo: the owner skills must be committed and on the remote first.
+      const why = !hasGithub(project)
+        ? "Cloud needs a GitHub repo"
+        : await (async () => {
+            const sync = await syncSkills(projectId, { force: true });
+            if (sync.result?.error) return sync.result.error;
+            const ready = await ensurePushedForCloud(source.path);
+            return ready.ok ? null : ready.reason;
+          })();
+      if (why) {
+        cloud = false;
+        placementNote = `Runs Local instead of Cloud: ${why}.`;
+      }
+    }
     const agent = await deps.resolveAgent(projectId, a.threadId ?? o.home_thread_id);
     const dir = mkdtempSync(join(tmpdir(), "owner-loop-"));
     try {
@@ -567,11 +627,11 @@ export function setupOwner(deps: OwnerDeps) {
       const webhookUrl = a.webhook ? (output.match(/https?:\/\/\S+/)?.[0] ?? null) : null;
       if (!loopId) throw new Error(`room-cli loop create gave no loop id: ${output.slice(0, 300)}`);
       db.prepare(
-        `INSERT OR REPLACE INTO owner_loops (loop_id, project_id, kind, name, preset, cloud, cron, webhook_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(loopId, projectId, a.kind, name, a.preset ?? null, cloud ? 1 : 0, a.webhook ? null : (a.cron ?? null), webhookUrl, now());
+        `INSERT OR REPLACE INTO owner_loops (loop_id, project_id, kind, name, preset, cloud, cron, webhook_url, placement_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(loopId, projectId, a.kind, name, a.preset ?? null, cloud ? 1 : 0, a.webhook ? null : (a.cron ?? null), webhookUrl, placementNote, now());
       if (a.kind === "pulse" || a.kind === "inbox") await recordLoopInCharter(projectId, a.kind, loopId);
       publish(projectId);
-      return { loopId, webhookUrl, cloud, output };
+      return { loopId, webhookUrl, cloud, output, placementNote };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -699,6 +759,7 @@ export function setupOwner(deps: OwnerDeps) {
       lastReason: s.lastReason ?? null,
       lastThreadId: s.lastThreadId ?? null,
       error: s.error ?? null,
+      placementNote: l.placement_note ?? null,
     };
   };
 
@@ -731,6 +792,7 @@ export function setupOwner(deps: OwnerDeps) {
     if (!(await readFile(a.projectId, `${OWNER_DIR}/gate.sh`))) await writeFile(a.projectId, `${OWNER_DIR}/gate.sh`, GATE_SCRIPT);
     if (!(await readFile(a.projectId, `${OWNER_DIR}/pulse.md`))) await writeFile(a.projectId, `${OWNER_DIR}/pulse.md`, PULSE_MD);
     await refreshFromFiles(a.projectId);
+    const skills = (await syncSkills(a.projectId, { force: true })).summary;
     const errors: string[] = [];
     const loops: string[] = [];
     let homeThreadId: string | null = null;
@@ -755,7 +817,7 @@ export function setupOwner(deps: OwnerDeps) {
       }
     }
     changed(a.projectId);
-    return { homeThreadId, loops, errors };
+    return { homeThreadId, loops, errors, skills };
   };
 
   const updateOwner = async (projectId: string, p: { name?: string; emoji?: string; purpose?: string; slackChannels?: string[] }) => {
@@ -870,7 +932,9 @@ export function setupOwner(deps: OwnerDeps) {
     async execute(_p: any, ctx: any) {
       await refreshFromFiles(ctx.projectId);
       const o = mustOwner(ctx.projectId);
+      const skills = (await syncSkills(ctx.projectId)).summary;
       return json({
+        ...(skills ? { skills } : {}),
         owner: identity(o),
         charter: parseJson(o.charter_json, {}),
         memory: o.memory,
@@ -1251,6 +1315,7 @@ export function setupOwner(deps: OwnerDeps) {
           suggestions: (db.prepare(`SELECT * FROM owner_suggestions WHERE project_id = ? AND dismissed = 0 ORDER BY created_at`).all(projectId) as any[]).map((s) => ({ id: s.id, text: s.text, createdAt: s.created_at })),
           loops: loopsFor(projectId).map(loopDto),
           hasGithub: gh,
+          notice: o.notice ?? null,
         },
         presets,
       };
@@ -1291,6 +1356,11 @@ export function setupOwner(deps: OwnerDeps) {
       return { ok: true as const };
     },
     owner_routine_add: async ({ projectId, ...a }: any) => addRoutine(projectId, a),
+    owner_notice_dismiss: async ({ projectId }: any) => {
+      db.prepare(`UPDATE owners SET notice = NULL WHERE project_id = ?`).run(projectId);
+      publish(projectId);
+      return { ok: true as const };
+    },
     owner_loop_action: async ({ projectId, loopId, action }: any) => {
       await loopAction(projectId, loopId, action);
       return { ok: true as const };

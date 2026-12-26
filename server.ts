@@ -13,6 +13,7 @@ import {
 } from "@cloudroom-dev/plugin-sdk";
 import { z } from "zod";
 import { OWNER_MIGRATIONS, ownerRpcContract, setupOwner } from "./lib/owner.ts";
+import { ensureOwnerSkills } from "./lib/skills-sync.ts";
 
 const execFileAsync = promisify(execFile) as unknown as (
   file: string,
@@ -2157,7 +2158,9 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
     } catch {
       /* directory already exists or mkdir unsupported */
     }
-    return { projectId, projectName, created, existing };
+    // Commit the owner skills so Cloud threads and loops, which load skills only from the repo, have them.
+    const skills = await ensureOwnerSkills(root).catch((error) => ({ written: [], kept: [], commit: null, git: false, root, error: String(error) }));
+    return { projectId, projectName, created, existing, skills };
   };
 
   const renderProjectCommand = async (
@@ -2254,12 +2257,16 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
               projectName: result.projectName,
               created: result.created,
               existing: result.existing,
+              skills: result.skills,
             };
             return {
               exitCode: 0,
               stdout: input.options.json
                 ? JSON.stringify(out, null, 2)
-                : `Project structure ready for ${result.projectName}. Created ${result.created.length} file(s)${result.created.length ? `: ${result.created.join(", ")}` : ""}. Kept ${result.existing.length} existing file(s).`,
+                : `Project structure ready for ${result.projectName}. Created ${result.created.length} file(s)${result.created.length ? `: ${result.created.join(", ")}` : ""}. Kept ${result.existing.length} existing file(s).` +
+                  (result.skills.written.length ? `\nOwner skills: ${result.skills.written.join(", ")}${result.skills.commit ? ` (commit ${result.skills.commit})` : result.skills.git ? "" : " (not a git repo: Cloud needs a GitHub repo)"}.` : "") +
+                  (result.skills.kept.length ? `\nKept your edited ${result.skills.kept.join(", ")}.` : "") +
+                  (result.skills.error ? `\nOwner skills: ${result.skills.error}` : ""),
             };
           },
         }),
