@@ -22,7 +22,7 @@ the commands you ran with their exit codes, and anything you could not do.
 It is always OK to say BLOCKED or "this is too hard for me". Bad work is worse than no work.
 ```
 
-Name the model for every dispatch: the cheapest tier that can do it when the spec pins everything down, a mid tier for anything with judgment, and the most capable tier for hard stories and final reviews. Workers don't spawn their own subagents.
+Name the model for every dispatch (`project_conductor_spawn` takes `model` and `reasoning`; without the plugin, `room-cli thread spawn --model <id>`), using real ids from `room-cli provider models <provider>`: the cheapest tier that can do it when the spec pins everything down, a mid tier for anything with judgment, and the most capable tier for hard stories and final reviews. Workers don't spawn their own subagents.
 
 **Finish before you start**: don't dispatch new stories while more than 3 finished PRs are waiting for review or merge. Clear the review queue first.
 
@@ -36,9 +36,11 @@ Name the model for every dispatch: the cheapest tier that can do it when the spe
 | BLOCKED | In this order: more context, a stronger model, split the story, or rule on the blocker. Never re-run the same model on the same brief unchanged |
 | Silent or stalled past two pulses | Check its thread. Nudge once, then take it over or re-dispatch with a fresh worker |
 
+**No GitHub remote** (a Local-only repo): a "PR" is the branch `owner/<story-id>`. Review `git diff main...owner/<story-id>`, run the checks on that branch's head commit, and land it with `git merge --no-ff` on main in the checkout. Use the same three landing questions.
+
 ## Review (every PR)
 
-A fresh, read-only reviewer subagent gets the brief, the worker's report and the PR diff. It is told the worker may have finished suspiciously fast and its report is not to be trusted. It verifies by reading code and running the checks. It judges spec compliance first (anything missing *and* anything extra), then quality (the Staff engineer checklist in `references/crew.md`). Every finding cites file:line and a severity (Critical, Important, Minor), and it marks what it cannot verify from the diff. The owner checks those items itself.
+A fresh, read-only reviewer subagent gets the brief, the worker's report and the PR diff. Give it the diff and the branch name, not the worker's worktree path, which Cloudroom can refuse. It can read any file with `git show owner/<story-id>:<path>` from the checkout. To run the reviewer inside the worker's worktree, pass that environment's id (`room-cli thread show <worker> --json`). It is told the worker may have finished suspiciously fast and its report is not to be trusted. It verifies by reading code and running the checks. It judges spec compliance first (anything missing *and* anything extra), then quality (the Staff engineer checklist in `references/crew.md`). Every finding cites file:line and a severity (Critical, Important, Minor), and it marks what it cannot verify from the diff. The owner checks those items itself.
 
 **Fix-first**: the worker fixes mechanical findings without asking (dead code, N+1 queries, stale comments, magic numbers). Security, races, design changes, fixes over ~20 lines and anything that removes functionality go back as Critical or Important, and never get waved through.
 
@@ -60,7 +62,7 @@ When review is clean, answer the **three landing questions**:
 
 If the checks can't finish within this pulse, leave `passes: false`, note "verification pending" in the story, and report `acted` with `--next 15m`.
 
-All yes, and merging is within Authority: merge, record the evidence in the story, set `passes: true` and `status: passed`. Any no: hold it (Gated, if the user must decide), or **discard**. Close the PR, write why it failed in the story's `blocked_reason` and in the next brief, and re-dispatch, so the retry tries something different.
+All yes, and merging is within Authority: merge, re-run the suite on main after the merge, record the evidence in the story, set `passes: true` and `status: passed`. Any no: hold it (Gated, if the user must decide), or **discard**. Close the PR, write why it failed in the story's `blocked_reason` and in the next brief, and re-dispatch, so the retry tries something different.
 
 ## Circuit breakers (per story and per pulse)
 

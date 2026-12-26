@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { createFakePluginHost, makePluginAgentConfigurationContext, makeThreadResponse } from "@cloudroom-dev/plugin-sdk/testing";
 import plugin from "../server.ts";
-import { GATE_SCRIPT, parseCharter, parseNeedsYouReason } from "../lib/owner-presets.ts";
+import { GATE_SCRIPT, LOCAL_TRIGGER_SCRIPT, parseCharter, parseNeedsYouReason } from "../lib/owner-presets.ts";
 import { routeSlackText } from "../lib/slack.ts";
 import { SYNC_MESSAGE, bundledSkillsDir, ensureOwnerSkills, ensurePushedForCloud } from "../lib/skills-sync.ts";
 
@@ -29,9 +29,14 @@ const pf = args.indexOf("--prompt-file");
 const prompt = pf >= 0 ? fs.readFileSync(args[pf + 1], "utf8") : null;
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, prompt }) + "\\n");
 if (args[0] === "loop" && args[1] === "create") {
-  const n = fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n").length;
+  const n = fs.readFileSync(${JSON.stringify(log)}, "utf8").trim().split("\\n").filter((l) => !l.includes('"provider","models"')).length;
   const id = "0000000" + n + "-1111-2222-3333-444444444444";
   console.log("Created loop " + id + (args.includes("--webhook") ? "\\nWebhook URL: https://hooks.example/" + n : ""));
+} else if (args[0] === "loop" && args[1] === "list") {
+  const lf = ${JSON.stringify(log)} + ".list";
+  console.log(fs.existsSync(lf) ? fs.readFileSync(lf, "utf8") : "[]");
+} else if (args[0] === "provider" && args[1] === "models") {
+  console.log(JSON.stringify([{ id: "claude-haiku-9", isDefault: false }, { id: "claude-opus-9", isDefault: true }]));
 } else if (args[0] === "loop" && args[1] === "show") {
   console.log(JSON.stringify({ id: args[2], enabled: true, next_run_at: "2027-01-04T14:00:00Z", last_run_at: null }));
 } else if (args[0] === "loop" && args[1] === "runs") {
@@ -58,6 +63,7 @@ if (args[0] === "loop" && args[1] === "create") {
         .filter(Boolean)
         .map((l) => JSON.parse(l)),
     setRuns: (r) => writeFileSync(runsFile, JSON.stringify(r)),
+    setList: (l) => writeFileSync(log + ".list", JSON.stringify(l)),
   };
 }
 
@@ -164,6 +170,14 @@ test("creating an Owner writes git-tracked identity, memory and charter, a Home 
   assert.equal(spawned[0].sectionId, "sec_owners");
   assert.deepEqual(spawned[0].pluginMetadata, { role: "owner-home", projectId, owner: "scout" });
   assert.match(spawned[0].prompt, /intake interview/);
+  // The Home chat runs on the provider's default (strong) model at high effort, marked explicit
+  // so the server doesn't swap in the project's remembered (often fast/cheap) default.
+  assert.equal(spawned[0].providerId, "claude-code");
+  assert.equal(spawned[0].model, "claude-opus-9");
+  assert.equal(spawned[0].reasoningLevel, "high");
+  assert.equal(spawned[0].executionInputSources.model, "explicit");
+  // The Home chat works in the project checkout (where the charter and gate live), not a new worktree.
+  assert.deepEqual(spawned[0].environment, { type: "host", hostId: "host_test", workspace: { type: "unmanaged", path: workspace } });
 
   const creates = cli.calls().filter((c) => c.args[1] === "create");
   assert.deepEqual(creates.map((c) => c.args[c.args.indexOf("--name") + 1]), ["Owner · @scout · look around", "Owner · @scout · memory upkeep"]);
@@ -221,7 +235,9 @@ test("routines are real loops: presets go Cloud with a GitHub remote, least priv
   const pulse = JSON.parse(await tool("project_conductor_owner_routine", { kind: "pulse" }));
   assert.equal(pulse.cloud, false);
   const custom = JSON.parse(await tool("project_conductor_owner_routine", { name: "Deploy check", prompt: "Check prod", webhook: true }));
-  assert.equal(custom.webhookUrl, "https://hooks.example/5");
+  assert.match(custom.webhookUrl, /^https:\/\/hooks\.example\/\d+$/);
+  // A Local pulse = an agent loop on a dormant schedule + a free script loop on the real one.
+  assert.ok(pulse.gateLoopId, "gate loop created");
 
   const creates = cli.calls().filter((c) => c.args[1] === "create");
   const byName = (n) => creates.find((c) => c.args.includes(`Owner · @scout · ${n}`));
@@ -233,6 +249,14 @@ test("routines are real loops: presets go Cloud with a GitHub remote, least priv
   assert.match(byName("Standup").prompt, /Q: <question> \| Options:/);
   const p = byName("pulse").args;
   assert.ok(!p.includes("--cloud") && p.includes("--priority"));
+  assert.equal(p[p.indexOf("--environment") + 1], repo.ws);
+  assert.equal(p[p.indexOf("--cron") + 1], "0 3 1 1 *");
+  const g = byName("pulse gate").args;
+  assert.ok(g.includes("--script-file") && !g.includes("--prompt-file"));
+  assert.notEqual(g[g.indexOf("--cron") + 1], "0 3 1 1 *");
+  assert.deepEqual(JSON.parse(g[g.indexOf("--env-json") + 1]), { OWNER_CHECKOUT: repo.ws, OWNER_PULSE_LOOP: pulse.loopId });
+  assert.equal(p[p.indexOf("--model") + 1], "claude-opus-9");
+  assert.equal(p[p.indexOf("--reasoning") + 1], "high");
   assert.match(byName("pulse").prompt, /gate\.sh/);
   assert.ok(byName("Deploy check").args.includes("--webhook"));
   // The pulse loop id lands in the charter header for the gate and resume.
@@ -516,6 +540,7 @@ test("charter and reason parsing", () => {
 
 test("the embedded gate script matches the skill's copy", () => {
   assert.equal(GATE_SCRIPT, readFileSync(new URL("../skills/project-owner/scripts/owner-gate.sh", import.meta.url), "utf8"));
+  assert.equal(LOCAL_TRIGGER_SCRIPT, readFileSync(new URL("../skills/project-owner/scripts/local-trigger.sh", import.meta.url), "utf8"));
 });
 
 test("gate v3: the story ledger picks the mode, wakes on idle ready work, and refuses a done the ledger contradicts", () => {
@@ -552,4 +577,34 @@ test("gate v3: the story ledger picks the mode, wakes on idle ready work, and re
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("project_conductor_spawn can name the worker's model, kept as explicit", async (t) => {
+  const { tool, spawned } = await setup(t);
+  const before = spawned.length;
+  const r = JSON.parse(await tool("project_conductor_spawn", { title: "Build s-1", prompt: "Do story s-1", worktree: true, model: "claude-sonnet-9", reasoning: "medium" }));
+  const s = spawned[before];
+  assert.equal(r.model, "claude-sonnet-9");
+  assert.equal(s.model, "claude-sonnet-9");
+  assert.equal(s.providerId, "claude-code");
+  assert.equal(s.reasoningLevel, "medium");
+  assert.deepEqual(s.executionInputSources, { model: "explicit", providerId: "explicit", reasoningLevel: "explicit" });
+  assert.equal(s.environment.workspace.type, "managed-worktree");
+  // Without a model, nothing is forced: the project's default applies.
+  await tool("project_conductor_spawn", { title: "Lookup", prompt: "Check X", visibility: "hidden" });
+  assert.equal(spawned[before + 1].model, undefined);
+});
+
+test("loops named like the Owner's but created outside the plugin are adopted into its list", async (t) => {
+  const { create, tool, cli } = await setup(t);
+  await create();
+  cli.setList([
+    { id: "auto_raw1", name: "Owner · @scout · pulse", cloud: false, cron: "*/20 * * * *" },
+    { id: "auto_other", name: "Someone else's loop", cloud: true, cron: "0 * * * *" },
+  ]);
+  const loops = JSON.parse(await tool("project_conductor_owner_loops", {}));
+  const raw = loops.find((l) => l.loopId === "auto_raw1");
+  assert.ok(raw, "adopted");
+  assert.equal(raw.kind, "pulse");
+  assert.ok(!loops.find((l) => l.loopId === "auto_other"));
 });

@@ -17,6 +17,8 @@ The plugin gives the owner a body. Everything else in this skill still applies; 
 
 ## Heartbeat loops
 
+Use a strong model for the owner, never a fast or cheap project default. `<default model>` is the model marked Default in `room-cli provider models claude-code` (for example `claude-opus-5-6`). Use real model ids, not shorthands like `opus`.
+
 - **Cloud** (default with a GitHub repo when the work doesn't need this Mac): runs with the Mac off, with the free gate and backoff. Every pulse must commit and push `.cloudroom/owner/`. If the default branch rejects direct pushes, use Local.
 - **Local**: the work needs this Mac's files, apps or logins, or there's no GitHub repo. A Local loop runs an agent or a script, not both, so the pulse runs the gate itself as step 0.
 
@@ -26,14 +28,20 @@ room-cli loop create --cloud --project "$ROOM_PROJECT_ID" --name "Owner pulse: <
   --cron "0 8-22/2 * * *" --timezone <user tz> --new-thread \
   --prompt-file .cloudroom/owner/pulse.md --script-file .cloudroom/owner/gate.sh \
   --backoff --max-interval <max_quiet_hours>h \
-  --provider claude-code --model opus --reasoning high \
+  --provider claude-code --model <default model> --reasoning high \
   --secrets <only the keys the work needs, or none> --no-allow-mac --priority 2
 
-# Local pulse
+# Local pulse: two loops, so quiet runs cost nothing.
+# A Local loop runs an agent or a script, not both. The agent loop gets a dormant schedule,
+# and a free script loop on the real schedule runs the gate and starts the agent only when needed.
 room-cli loop create --project "$ROOM_PROJECT_ID" --name "Owner pulse: <slug>" \
-  --cron "0 8-22/2 * * *" --timezone <user tz> \
+  --cron "0 3 1 1 *" --timezone <user tz> --environment "$PWD" \
   --prompt-file .cloudroom/owner/pulse.md \
-  --provider claude-code --model opus --reasoning high --permission-mode auto --priority 2
+  --provider claude-code --model <default model> --reasoning high --permission-mode auto --priority 2
+room-cli loop create --project "$ROOM_PROJECT_ID" --name "Owner pulse gate: <slug>" \
+  --cron "0 8-22/2 * * *" --timezone <user tz> \
+  --script-file <this skill's folder>/scripts/local-trigger.sh --interpreter bash --timeout 2m \
+  --env-json '{"OWNER_CHECKOUT":"'"$PWD"'","OWNER_PULSE_LOOP":"<pulse loop id>"}' --priority 2
 ```
 
 - **Owner inbox** (optional): the same flags with `--webhook` instead of a schedule, named "Owner inbox: <slug>". Store the URL it prints once as a secret, never in the charter. Point GitHub (PRs, CI), tracker or Slack webhooks at it within Authority. A Local webhook loop starts paused; the user turns it on in Loops.
@@ -41,3 +49,7 @@ room-cli loop create --project "$ROOM_PROJECT_ID" --name "Owner pulse: <slug>" \
 
 Then record the loop ids in the header, trigger the first pulse (`room-cli loop run <id> --project "$ROOM_PROJECT_ID"`), confirm it ran (`room-cli loop runs <id> ...`), and tell the user the loop names, cadence, and how to pause them. Gate and prompt are snapshotted at create time: after editing either, run `room-cli loop update <id> --script-file .cloudroom/owner/gate.sh` (or `--prompt-file`). Use `room-cli wake <when> "<prompt>"` for one-off follow-ups inside an interactive thread.
 
+## Where the owner works, and the Home chat and pulse together
+
+- The Home chat and every pulse work in the **project checkout** (the default branch), where the charter, ledger and gate live. Workers get their own worktrees. If a Home chat finds itself in a managed worktree, it writes the owner files to the checkout (`git -C <checkout>`). The plugin starts Home chats in the checkout, and runs them on Claude Code's default model at high effort (`owner.json` `"agent"` overrides it).
+- While the Home chat is actively driving (it is busy, or it updated the header in the last 45 minutes), a pulse is a **light safety net**. It checks only for stalled workers and parked questions past their decide-by. It may nudge a stalled worker once or escalate to the Director, but it makes no rulings and takes no defaults: it flags them for the Home chat. It appends one pulse-log line, leaves stories, merges and the header alone, and reports `acted` if it nudged or flagged something, otherwise `done`. If the Home chat has been quiet for longer than that, the pulse takes over and runs the full pulse.

@@ -77,7 +77,8 @@ else
   [ "$decide" -gt 0 ] && [ "$now" -ge "$decide" ] && reasons+=("a parked question passed its decide-by")
   [ -n "$head" ] && [ -n "$last_head" ] && [ "$head" != "$last_head" ] && reasons+=("repo changed since last pulse")
   [ "$quiet_h" -ge "$quiet_max" ] && reasons+=("quiet for ${quiet_h}h (max ${quiet_max}h)")
-  [ "$deadline" -gt 0 ] && [ $(( deadline - now )) -le 172800 ] && reasons+=("inside the final 48h")
+  # Final 48h: hourly at most (not every run, or each pulse's own log commit reads as work).
+  [ "$deadline" -gt 0 ] && [ $(( deadline - now )) -le 172800 ] && { [ "$last" -eq 0 ] || [ $(( now - last )) -ge 3600 ]; } && reasons+=("inside the final 48h")
   [ "$last" -eq 0 ] && reasons+=("first pulse")
   if [ "$total" -ge 0 ]; then
     [ "$ready" -gt 0 ] && [ "$inflight" -eq 0 ] && reasons+=("$ready ready stor$([ "$ready" -eq 1 ] && echo y || echo ies) and nothing in flight")

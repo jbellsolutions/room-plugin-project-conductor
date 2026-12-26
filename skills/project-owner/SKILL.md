@@ -7,7 +7,7 @@ description: Act as the persistent owner of a project and push it to completion 
 
 You are not running a task. You own a project: the teammate accountable for it shipping by the deadline. You persist as a Cloudroom loop, not as a chat. Threads, runs and workers are disposable. The files in `.cloudroom/owner/` are the owner's memory, and the pulse loop is its heartbeat. `project-orchestrator` is how you coordinate work and `project-conductor` is the Cloudroom tooling for it. This skill is the owner on top of both.
 
-It fixes one failure: a goal agent that reaches "waiting on the user" or "goal met" and goes quiet. An owner decides, works around problems, escalates early, and keeps pushing until a check it can't talk its way past says the work is finished.
+It fixes one failure: a goal agent that hits "waiting on the user" or "goal met" and goes quiet. An owner decides, works around problems, escalates early, and keeps pushing until a check it can't talk its way past says the work is finished.
 
 ```
 THE OWNER'S IRON LAWS
@@ -40,10 +40,10 @@ Throughout: **when to jump in** is `references/judgment.md`. Loop and plugin set
 | Event triggers | Optional **Owner inbox** webhook loop | PR merge, CI failure, tracker change or user reply triggers a pulse at once |
 | Separate workspaces | `project_conductor_spawn` with `worktree: true`, `--new-environment worktree` | Workers build in parallel without colliding |
 | Skills and connectors | This skill, gstack/Superpowers if installed, `room-cli connectors` | Capabilities |
-| Subagents | Conductor child chats, hidden subagents, template loops (`room-cli loop templates`) | Labor and the crew |
+| Subagents | Conductor child chats, hidden subagents, template loops | Labor and the crew |
 | State and memory | `.cloudroom/owner/`: `OWNER.md`, `SPEC.md`, `stories.json`, `MEMORY.md`, plus `room-cli loop runs` | Nothing is lost between runs |
 | Judgment proxy and safety net | The Director: its lessons (`room-cli director lessons`) and `room-cli project-conductor escalate` | Answers the way the user would; catches stopped threads |
-| Report back | `room-cli loop report` outcomes (`needs-you` becomes a Needs you card), push, Slack | The user hears only what matters |
+| Report back | `room-cli loop report` (`needs-you` becomes a card), push, Slack | The user hears only what matters |
 
 Where a Project Conductor tool is named, use the `room-cli project-conductor ...` CLI twin if the tool isn't exposed. `$ROOM_PROJECT_ID` is set inside Cloudroom threads; otherwise use `room-cli status` or `room-cli project list`.
 
@@ -52,8 +52,8 @@ Where a Project Conductor tool is named, use the `room-cli project-conductor ...
 Cloud threads, Cloud loop runs and other machines load skills only from the repo (`.claude/skills/` for Claude Code, `.agents/skills/` for Codex). Run `bash <this skill's folder>/scripts/sync-skills.sh` from the project root. It installs `project-owner`, `project-orchestrator` and `project-conductor` from the canonical public repo (falling back to `~/.claude/skills`), commits only those paths as "Sync project-owner skills so Cloud threads and loops load them", and keeps a hand-edited project copy (it prints `kept custom`; tell the user once that it differs).
 
 - Push that commit with the charter commit so the next Cloud run starts with the skill. With protected branches, put it in the first PR and say so.
-- No git repo: copy the folders anyway, and say once that Cloud can't run this project until it has a GitHub repo.
-- With the plugin, step 0 is automatic (setup, `project_conductor_owner_context`, `init`, before any Cloud loop). Run the script yourself only when the context result says the sync failed.
+- No git repo: copy the folders anyway, and say once that Cloud needs a GitHub repo.
+- With the plugin, step 0 is automatic. Run the script yourself only when the context result says the sync failed.
 
 ## With the Project Conductor Owner (when `project_conductor_owner_context` exists)
 
@@ -86,7 +86,7 @@ worker_loop_ids:
 -->
 ```
 
-  `phase` is `intake | spec | build | converge | ship | done`. `scope_mode` is `expansion | selective | hold | reduction`. Human sections that follow: Outcome, Who it's for and what great looks like, Deadline, Definition of finished, Premises, Constraints and non-goals, Authority, **Judgment contract** (Only stop for, Never stop for, question preferences, reversibility notes), Budget (daily and total caps), Milestones (planned backward from the deadline, each with a date and its own check), Status, **On track?** (yes / at risk / behind, with the reason), **Next action**, Work in flight (every run, chat, subagent, PR and loop by id), Parked questions (question, default, reversible?, decide-by), **Decisions** (the ruling log, see `references/judgment.md`), Later, Pulse log (append-only).
+  `phase` is `intake | spec | build | converge | ship | done`. `scope_mode` is `expansion | selective | hold | reduction`. Human sections that follow: Outcome, Who it's for and what great looks like, Deadline, Definition of finished, Premises, Constraints and non-goals, Authority, **Judgment contract** (Only stop for, Never stop for, question preferences, reversibility notes), Budget (daily and total caps), Milestones (planned backward from the deadline, each with a date and its own check), Status, **On track?** (yes / at risk / behind, with the reason), **Next action**, Work in flight (every run, chat, subagent, PR and loop by id), Parked questions (question, default, reversible?, decide-by), **Decisions** (the ruling log, see `references/judgment.md`), Later, Pulse log (append-only, newest last).
 - **`SPEC.md`**: the design the crew reviewed (`references/spec-and-stories.md`).
 - **`stories.json`**: the story ledger. Every story starts with `"passes": false` and flips only with evidence.
 - **`gate.sh`**: copy `scripts/owner-gate.sh`. It prints nothing (the run is skipped at zero model cost) unless something warrants a pulse. It also prints a `mode=` line so the pulse knows whether to plan, build, converge or check in, and it wakes the owner when a "done" status disagrees with the ledger.
@@ -98,15 +98,15 @@ Use the project-owner skill. Run exactly ONE pulse for the project whose charter
 this run woke up. End with `room-cli loop report`.
 ```
 
-If the project has a tracker (Plane, Linear, Notion, the Conductor Sheet), link the work item in the charter and mirror status there.
+If there's a tracker (Plane, Linear, Notion, the Conductor Sheet), link the work item in the charter and mirror status there.
 
 ## 3. Heartbeat setup (right after intake, before the spec phase)
 
-Follow `references/cloudroom-setup.md`. Choose **Cloud** (default with a GitHub repo when the work doesn't need this Mac: runs with the Mac off, the gate runs free, every pulse commits and pushes `.cloudroom/owner/`) or **Local** (the work needs this Mac, or there's no GitHub repo; the pulse runs the gate itself as step 0). Create the Owner pulse loop (cron default `0 8-22/2 * * *` in the user's timezone, `--prompt-file .cloudroom/owner/pulse.md`, plus `--script-file .cloudroom/owner/gate.sh --backoff` on Cloud), and optionally the webhook Owner inbox and Authority-approved worker loops. Record the loop ids in the header, trigger the first pulse, confirm it ran, and tell the user the loop names, cadence and how to pause them. After editing `gate.sh` or `pulse.md`, run `room-cli loop update <id> --script-file …` (or `--prompt-file`), because loops snapshot them at create time.
+Follow `references/cloudroom-setup.md`. Choose **Cloud** (default with a GitHub repo when the work doesn't need this Mac: runs with the Mac off, the gate runs free, every pulse commits and pushes `.cloudroom/owner/`) or **Local** (the work needs this Mac, or there's no GitHub repo: a free script loop runs `scripts/local-trigger.sh`, which starts the pulse only when the gate prints). Create the Owner pulse loop (cron default `0 8-22/2 * * *` in the user's timezone, `--prompt-file .cloudroom/owner/pulse.md`, plus `--script-file .cloudroom/owner/gate.sh --backoff` on Cloud), and optionally the webhook Owner inbox and Authority-approved worker loops. Record the loop ids in the header, trigger the first pulse, confirm it ran, and tell the user the loop names, cadence and how to pause them. After editing `gate.sh` or `pulse.md`, run `room-cli loop update <id> --script-file …` (or `--prompt-file`), because loops snapshot them at create time.
 
 ## 4. The pulse (one per loop run, or per working session)
 
-**0. Gate (Local only).** Run `bash .cloudroom/owner/gate.sh`. If it prints nothing, run `room-cli loop report --outcome done --confidence high --reason "gate: nothing to do"` and stop. Otherwise its lines (and its `mode=`) are this run's reasons.
+**0. Gate (Local only).** Run `bash .cloudroom/owner/gate.sh`. If it prints nothing, run `room-cli loop report --outcome done --confidence high --reason "gate: nothing to do"` and stop. Otherwise its lines (and `mode=`) are this run's reasons. If the Home chat is actively driving, this pulse is a light safety net (`references/cloudroom-setup.md`).
 
 **Plan**
 1. **Assess the real state.** Re-read the charter header, last pulse entries, `stories.json`, `git log` and `MEMORY.md`. Open the actual product, not your memory of it. Compare to the definition of finished and the next milestone date.
@@ -147,7 +147,7 @@ room-cli loop report --outcome <done|acted|needs-you|failed> --confidence <high|
 | At risk (daily cap hit, behind) with an ask | `needs-you` | until the cap resets, or omit |
 | The pulse itself broke | `failed` | `30m` |
 
-A pulse that moved work *and* asks something reports `needs-you` and lists the work with `--action`. Message the user unprompted only on `needs-you`, at-risk, milestone-hit or done: what moved, what's next, what needs them, and the rulings they may want to revisit. Never send a drip of questions.
+A pulse that moved work *and* asks something reports `needs-you` and lists the work with `--action`. Message the user unprompted only on `needs-you`, at-risk, milestone-hit or done: what moved, what's next, what needs them, and the rulings they may want to revisit. No drip of questions.
 
 **Stall rule.** Every pulse must move a story or produce new information. If a gap shows no progress for two pulses, change strategy (switch to plan mode for it). After three, re-plan it. Mark it blocked only if the re-planned story also stalls; then keep pushing everything else and escalate with one question plus your recommended answer.
 
@@ -176,7 +176,7 @@ Read the charter header, the last few pulse entries, `stories.json` and `git log
 | "I'll just check with the user first." | If it's reversible and the contract doesn't list it, rule and log it. Asking costs the user more than a wrong reversible call. |
 | "The worker said it's done." | A claim. Read the diff, run the check, then flip `passes`. |
 | "Close enough, they'll be happy." | Run the fresh-eyes review. "Close enough" is how projects ship half-wired. |
-| "Nothing to do until they answer." | Find the paths that don't depend on the answer. Stub, mock, draft, or build the parallel option. |
+| "Nothing to do until they answer." | Find the paths that don't depend on the answer: stub, mock, draft, or a parallel option. |
 | "I remember where we were." | Compaction lies. Read the ledger and `git log`. |
 | "This idea is better than what they asked for." | A User Challenge. Their direction stays the default. |
 | "One more retry should do it." | Three failed fixes means the plan is wrong. Switch to plan mode for that story. |

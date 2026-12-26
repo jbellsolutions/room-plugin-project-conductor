@@ -16,6 +16,9 @@ import {
   CHARTER_STUB,
   DEFAULT_CRON,
   GATE_SCRIPT,
+  OWNER_AGENT_DEFAULT,
+  DORMANT_CRON,
+  LOCAL_TRIGGER_SCRIPT,
   PULSE_MD,
   ROUTINE_PRESETS,
   loopName,
@@ -486,11 +489,53 @@ export function setupOwner(deps: OwnerDeps) {
     db.prepare(`INSERT OR REPLACE INTO owner_threads (thread_id, project_id, role, slack_key, created_at) VALUES (?, ?, ?, ?, ?)`).run(threadId, projectId, role, slackKey, now());
   const sendText = (threadId: string, text: string) => room.sdk.threads.send({ threadId, mode: "auto", input: [{ type: "text", text, mentions: [] }] } as any);
 
+  /**
+   * The Owner's agent. A new project's remembered default is often a fast, cheap model, which is
+   * wrong for an owner that plans, judges and reviews. Default: Claude Code's default model at
+   * high effort. owner.json can set {"agent": {"providerId", "model", "reasoning"}}.
+   * Returns null when nothing can be resolved, so the thread falls back to the project default.
+   */
+  let defaultOwnerModel: string | null | undefined;
+  const ownerAgent = async (o: OwnerRow): Promise<{ providerId: string; model: string; reasoning: string } | null> => {
+    const ident = parseJson<{ agent?: { providerId?: string; model?: string; reasoning?: string } }>(await readFile(o.project_id, OWNER_JSON).catch(() => null), {});
+    const providerId = ident.agent?.providerId || OWNER_AGENT_DEFAULT.providerId;
+    const reasoning = ident.agent?.reasoning || OWNER_AGENT_DEFAULT.reasoning;
+    let model = ident.agent?.model || "";
+    if (!model && providerId === OWNER_AGENT_DEFAULT.providerId) {
+      if (defaultOwnerModel === undefined) {
+        try {
+          const list = JSON.parse(await deps.runCli(["provider", "models", providerId, "--json"], { timeout: 60_000 }));
+          defaultOwnerModel = (Array.isArray(list) ? list : []).find((m: any) => m?.isDefault)?.id ?? null;
+        } catch {
+          defaultOwnerModel = null;
+        }
+      }
+      model = defaultOwnerModel ?? "";
+    }
+    return model ? { providerId, model, reasoning } : null;
+  };
+
   const spawnOwnerThread = async (o: OwnerRow, a: { role: string; prompt: string; title: string; parentThreadId?: string | null; slackKey?: string | null }) => {
     const sid = a.role === "owner-home" ? await ownersSection() : null;
+    const agent = a.role === "owner-home" ? await ownerAgent(o).catch(() => null) : null;
+    // The Owner works in the project checkout, where its charter, ledger and gate live and where
+    // its Local pulse runs. A project whose default is "new worktree" would otherwise put the
+    // charter on a side branch the gate never reads. Workers still get their own worktrees.
+    const checkout = await deps
+      .projectSource(o.project_id)
+      .then(({ source }) => (source?.path ? { type: "host", hostId: source.hostId, workspace: { type: "unmanaged", path: source.path } } : null))
+      .catch(() => null);
     const base: any = {
+      ...(agent
+        ? {
+            providerId: agent.providerId,
+            model: agent.model,
+            reasoningLevel: agent.reasoning,
+            executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit" },
+          }
+        : {}),
       projectId: o.project_id,
-      environment: { type: "project-default" },
+      environment: checkout ?? { type: "project-default" },
       prompt: a.prompt,
       title: a.title.slice(0, 120),
       visibility: "visible",
@@ -602,14 +647,21 @@ export function setupOwner(deps: OwnerDeps) {
         placementNote = `Runs Local instead of Cloud: ${why}.`;
       }
     }
-    const agent = await deps.resolveAgent(projectId, a.threadId ?? o.home_thread_id);
+    // The pulse and inbox are the Owner thinking: same strong default as its Home chat.
+    const agent =
+      ((a.kind === "pulse" || a.kind === "inbox") && (await ownerAgent(o).catch(() => null))) ||
+      (await deps.resolveAgent(projectId, a.threadId ?? o.home_thread_id));
     const dir = mkdtempSync(join(tmpdir(), "owner-loop-"));
     try {
       const promptFile = join(dir, "prompt.md");
       writeFileSync(promptFile, loopPrompt(a.kind, identity(o), { cloud, task: a.prompt }));
       const args = ["loop", "create", ...(cloud ? ["--cloud"] : []), "--project", projectId, "--name", name];
+      // A Local loop runs an agent or a script, not both. A Local pulse is therefore an agent loop on a
+      // dormant schedule plus a free script loop on the real schedule that runs the gate and starts
+      // the agent only when there is something to do (see skills/project-owner/scripts/local-trigger.sh).
+      const freeGate = a.kind === "pulse" && !cloud && !a.webhook && !!source?.path;
       if (a.webhook) args.push("--webhook");
-      else args.push("--cron", a.cron ?? "0 9 * * 1-5", "--timezone", timezone());
+      else args.push("--cron", freeGate ? DORMANT_CRON : (a.cron ?? "0 9 * * 1-5"), "--timezone", timezone());
       args.push("--prompt-file", promptFile, "--provider", agent.providerId, "--model", agent.model, "--reasoning", agent.reasoning);
       if (cloud) {
         args.push("--new-thread", "--secrets", "none", "--no-allow-mac");
@@ -620,6 +672,8 @@ export function setupOwner(deps: OwnerDeps) {
         }
       } else {
         args.push("--permission-mode", "auto");
+        // Local owner loops run in the checkout too, so each pulse reads and commits the real charter.
+        if (source?.path) args.push("--environment", source.path);
       }
       if (a.kind === "pulse") args.push("--priority", "2");
       const output = (await deps.runCli(args, { timeout: 120_000 })).trim();
@@ -630,8 +684,34 @@ export function setupOwner(deps: OwnerDeps) {
         `INSERT OR REPLACE INTO owner_loops (loop_id, project_id, kind, name, preset, cloud, cron, webhook_url, placement_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(loopId, projectId, a.kind, name, a.preset ?? null, cloud ? 1 : 0, a.webhook ? null : (a.cron ?? null), webhookUrl, placementNote, now());
       if (a.kind === "pulse" || a.kind === "inbox") await recordLoopInCharter(projectId, a.kind, loopId);
+      let gateLoopId: string | null = null;
+      if (freeGate) {
+        const trigger = join(dir, "local-trigger.sh");
+        writeFileSync(trigger, LOCAL_TRIGGER_SCRIPT);
+        const gateName = loopName(o.handle, `${a.name} gate`);
+        const gateOut = (
+          await deps.runCli(
+            [
+              "loop", "create", "--project", projectId, "--name", gateName,
+              "--cron", a.cron ?? "0 9 * * 1-5", "--timezone", timezone(),
+              "--script-file", trigger, "--interpreter", "bash", "--timeout", "2m",
+              "--env-json", JSON.stringify({ OWNER_CHECKOUT: source.path, OWNER_PULSE_LOOP: loopId }),
+              "--priority", "2",
+            ],
+            { timeout: 120_000 },
+          )
+        ).trim();
+        gateLoopId = gateOut.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] ?? gateOut.match(/\b(?:auto|loop)_[A-Za-z0-9_]+/)?.[0] ?? null;
+        if (gateLoopId) {
+          db.prepare(
+            `INSERT OR REPLACE INTO owner_loops (loop_id, project_id, kind, name, preset, cloud, cron, webhook_url, placement_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(gateLoopId, projectId, "gate", gateName, null, 0, a.cron ?? null, null, "Free gate: starts the pulse only when there is something to do.", now());
+        } else {
+          placementNote = `${placementNote ? placementNote + " " : ""}The free gate loop could not be created; the pulse runs on a dormant schedule until it is fixed: ${gateOut.slice(0, 200)}`;
+        }
+      }
       publish(projectId);
-      return { loopId, webhookUrl, cloud, output, placementNote };
+      return { loopId, webhookUrl, cloud, output, placementNote, ...(gateLoopId ? { gateLoopId } : {}) };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -698,8 +778,39 @@ export function setupOwner(deps: OwnerDeps) {
     return null;
   };
 
+  /**
+   * Adopts loops that follow the Owner's naming ("Owner · @handle · …") but were created outside the
+   * plugin, for example with `room-cli loop create` when a tool failed, so they show in the panel and
+   * their needs-you reports still become cards.
+   */
+  let adoptedAt = 0;
+  const adoptLoops = async (projectId: string, force = false) => {
+    const o = getOwner(projectId);
+    if (!o || (!force && now() - adoptedAt < 5 * 60_000)) return;
+    adoptedAt = now();
+    try {
+      const parsed = parseJson<any>(await deps.runCli(["loop", "list", "--project", projectId, "--json"], { timeout: 60_000 }), []);
+      const items: any[] = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.loops) ? parsed.loops : [];
+      const prefix = loopName(o.handle, "");
+      const kinds: Record<string, OwnerLoopKind> = { pulse: "pulse", "pulse gate": "gate", inbox: "inbox", "look around": "look", "memory upkeep": "upkeep" };
+      for (const it of items) {
+        const id = String(it?.id ?? "");
+        const name = String(it?.name ?? "");
+        if (!id || !name.startsWith(prefix)) continue;
+        if (db.prepare(`SELECT 1 FROM owner_loops WHERE loop_id = ?`).get(id)) continue;
+        const kind = kinds[name.slice(prefix.length).trim()] ?? "routine";
+        db.prepare(
+          `INSERT OR REPLACE INTO owner_loops (loop_id, project_id, kind, name, preset, cloud, cron, webhook_url, placement_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(id, projectId, kind, name, null, it?.cloud ? 1 : 0, it?.cron ?? null, null, "Created outside the plugin; adopted by name.", now());
+      }
+    } catch {
+      /* listing is best effort */
+    }
+  };
+
   /** Reads each Owner loop's next run and last `loop report`, and turns needs-you reports into Needs you items. */
   const refreshLoops = async (projectId: string, force = false) => {
+    await adoptLoops(projectId, force);
     for (const l of loopsFor(projectId)) {
       if (!force && now() - l.status_at < 60_000) continue;
       const status: Record<string, unknown> = { error: null };

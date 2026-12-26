@@ -23,15 +23,20 @@ If you haven't run the check in this pulse, you can't say it passes.
 ## Converge (when every story passes)
 
 1. A fresh subagent compares the real product, not the ledger, against the charter's Definition of finished, SPEC.md, and every acceptance check. It lists the gaps.
-2. Each real gap becomes a new story (`status: todo`, `passes: false`). Taste-level polish goes to Later unless the scope mode is expansion.
+2. Sort every finding before acting on it:
+   - **Gap**: a Definition-of-finished item or acceptance check that fails on the real product, or a Critical or Important defect (wrong output, a crash, a hang, a security or data issue). Each gap becomes a new story (`status: todo`, `passes: false`).
+   - **Polish**: the product passes, but it could read or work nicer (better picks, wording, ordering). In `hold` and `reduction` modes, polish goes to Later with one line each. In `selective` mode, it's a Taste ruling. Only in `expansion` mode does it become a story.
+   Never let polish keep the project in converge.
 3. Build those stories, then converge again. Repeat until a converge pass finds no new gaps. Log "Converged" with the date in the pulse log.
-4. If converging keeps finding gaps after 3 rounds, the spec is the problem. Run plan mode on it, and report "at risk" if the deadline is in danger.
+4. At most 3 converge rounds. If round 3 still finds real gaps, the spec is the problem. Run plan mode on it, and report "at risk" if the deadline is in danger.
 
 ## Done takes three conditions
 
 1. You declare it,
 2. the ledger shows every story passing with evidence, the latest converge pass found nothing new, and CI is green on the base branch, and
 3. a **fresh-eyes reviewer** that sees only the charter and the deliverable judges it the way the user would ("would Justin be happy holding this?") and finds no real issue.
+
+The fresh-eyes review gets at most 2 rounds. Sort its findings like converge findings: fix real gaps, and send polish to Later. If it still says "not yet" only on taste after round 2, stop. Put its remaining concerns in the done report as rulings the user may want to revisit, so the user decides. A taste-only reviewer must never hold the project open.
 
 The gate enforces condition 2. If `status: done` while stories are still not passing, it wakes the owner with "done claimed but…".
 

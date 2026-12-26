@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.1
+
+Fixes from the first live end-to-end run of Project Owner v3. Owner "Scout" built `standup-md`, a CLI that turns a day of git commits across your repos into a Slack standup. It went from one intake exchange to done in 1h52m: 6 stories, 115 tests, 3 converge rounds, then closed.
+
+- **Owners think on a strong model.** The Home chat, the pulse and the inbox now run on Claude Code's default model at high effort, marked explicit, instead of the project's remembered default, which was a fast, cheap model. `owner.json` `"agent": {providerId, model, reasoning}` overrides it. This also fixes `project_conductor_owner_routine` failing with "Could not resolve a provider/model for the loop" on a new project.
+- **Owners work in the project checkout.** The Home chat and Local owner loops now run in the checkout (where the charter, ledger and gate live) instead of a new worktree, whenever the project's default is "new worktree". Workers still get worktrees.
+- **A free gate for Local pulses.** A Local loop runs an agent or a script, not both, so before this every Local pulse started an agent just to run the gate. A Local pulse is now an agent loop on a dormant schedule plus `Owner · @handle · pulse gate`, a free script loop (`scripts/local-trigger.sh`) on the real schedule. It runs the gate in the checkout and starts the pulse only when the gate prints something, and never while a pulse is still running.
+- **`project_conductor_spawn` takes `model`, `provider` and `reasoning`,** so owners can name the model for every worker, for example Sonnet builds and Opus reviews.
+- **Loops are adopted by name.** A loop named `Owner · @handle · …` that was created outside the plugin now shows in the Owner's list, and its needs-you reports become cards.
+- **Gate**: inside the final 48 hours it wakes at most hourly, instead of every run, so the pulse's own log commits no longer read as work.
+- **Skill**:
+  - Converge sorts each finding as a gap or as polish. Polish goes to Later in hold and reduction modes, and converge runs at most 3 rounds.
+  - The fresh-eyes review gets at most 2 rounds; taste-only concerns go to the user as rulings.
+  - Added the local-branch PR flow for repos with no remote, and how reviewers read a worker's branch.
+  - Added a rule for when the Home chat and a pulse run at the same time: the pulse becomes a light safety net.
+  - Loop commands now use real model ids.
+  - Four new pressure scenarios (9-12).
+
 ## 0.4.0
 
 - **Project Owner v3: an owner that needs you less and checks itself more.** The skill is rebuilt from the best of gstack (Garry Tan), Superpowers (Jesse Vincent), spec-kit, Ralph, Taskmaster, beads, 12-factor agents and compound engineering, on top of Cloudroom Loops and the Director.

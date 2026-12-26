@@ -13,7 +13,7 @@ A Cloudroom plugin that gives every project a Claude Code-style project structur
   - **Sheets** — Google Sheets task board, serialized to avoid duplicate rows
   - **Artifacts** — durable deliverables under `.cloudroom/artifacts/`
 - **Automatic loops** — recurring work from the planner becomes Cloudroom Loops; loop creation is name-idempotent.
-- **Project Owner** (0.4.0) — one persistent, Slack-reachable owner per project: identity and memory in git, Needs you cards with one-tap replies, Items, Suggestions, and routines that are real Cloudroom Loops. See [Project Owner](#project-owner).
+- **Project Owner** (0.4.1) — one persistent, Slack-reachable owner per project: identity and memory in git, Needs you cards with one-tap replies, Items, Suggestions, and routines that are real Cloudroom Loops. See [Project Owner](#project-owner).
 - **Director escalation** — failed tasks, failed runs, and stalled active tasks message the Director so work gets unblocked.
 - **Lifecycle hooks** — optional bash scripts for run/task events.
 - **Portable** — no hardcoded project paths; works on any Cloudroom project and installs from local path, Git, or the Cloudroom Plugins page.

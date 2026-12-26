@@ -3,7 +3,7 @@
 // the computer running this plugin, so they run Local. Routines that only read
 // the repo and report can run in Cloud when the project has a GitHub remote.
 
-export type OwnerLoopKind = "pulse" | "inbox" | "look" | "upkeep" | "routine";
+export type OwnerLoopKind = "pulse" | "inbox" | "look" | "upkeep" | "routine" | "gate";
 export type LoopPlacement = "auto" | "cloud" | "local";
 
 export interface RoutinePreset {
@@ -118,6 +118,8 @@ export function loopPrompt(kind: OwnerLoopKind, owner: OwnerIdentity, opts: { cl
       return `${pre}\n\nLook around, READ ONLY: what is waiting for the user in this project (open PRs, failing CI, issues, Slack, your open items, the charter's next milestone)? Do NOT post, send, comment, edit files or change anything. Finish with project_conductor_owner_suggestions_set (up to 5 concrete one-line next steps, or an empty list), then ${end}`;
     case "upkeep":
       return `${pre}\n\nMemory upkeep. If project_conductor_owner_context says there has been no activity since the last upkeep, report done ('no new chats') and stop. Otherwise tidy your memory: merge duplicates, drop stale or one-off notes, keep durable facts, preferences and lessons, under ~150 lines. Save once with project_conductor_owner_memory_write (reason "upkeep"). Change nothing else. ${end}`;
+    case "gate":
+      return "";
     case "routine":
       return `${pre}\n\nRoutine: ${opts.task ?? ""}\n\nPost a short result. ${end}`;
   }
@@ -126,7 +128,7 @@ export function loopPrompt(kind: OwnerLoopKind, owner: OwnerIdentity, opts: { cl
 export const loopName = (handle: string, name: string) => `Owner · @${handle} · ${name}`;
 
 /** Cron for the built-in Owner loops. */
-export const DEFAULT_CRON: Record<Exclude<OwnerLoopKind, "routine" | "inbox">, string> = {
+export const DEFAULT_CRON: Record<Exclude<OwnerLoopKind, "routine" | "inbox" | "gate">, string> = {
   pulse: "0 8-22/2 * * *",
   look: "0 8-20/4 * * 1-5",
   upkeep: "10 3 * * *",
@@ -206,6 +208,9 @@ ${o.purpose || "(to be agreed in intake)"}
 
 ## Pulse log
 `;
+
+/** The Owner's default agent: owners plan, judge and review, so not a fast/cheap model. */
+export const OWNER_AGENT_DEFAULT = { providerId: "claude-code", reasoning: "high" };
 
 export const PULSE_MD = `Use the project-owner skill. Run exactly ONE pulse for the project whose charter is
 .cloudroom/owner/OWNER.md (section 4 of the skill). Any GATE lines below say why
@@ -291,7 +296,8 @@ else
   [ "$decide" -gt 0 ] && [ "$now" -ge "$decide" ] && reasons+=("a parked question passed its decide-by")
   [ -n "$head" ] && [ -n "$last_head" ] && [ "$head" != "$last_head" ] && reasons+=("repo changed since last pulse")
   [ "$quiet_h" -ge "$quiet_max" ] && reasons+=("quiet for \${quiet_h}h (max \${quiet_max}h)")
-  [ "$deadline" -gt 0 ] && [ $(( deadline - now )) -le 172800 ] && reasons+=("inside the final 48h")
+  # Final 48h: hourly at most (not every run, or each pulse's own log commit reads as work).
+  [ "$deadline" -gt 0 ] && [ $(( deadline - now )) -le 172800 ] && { [ "$last" -eq 0 ] || [ $(( now - last )) -ge 3600 ]; } && reasons+=("inside the final 48h")
   [ "$last" -eq 0 ] && reasons+=("first pulse")
   if [ "$total" -ge 0 ]; then
     [ "$ready" -gt 0 ] && [ "$inflight" -eq 0 ] && reasons+=("$ready ready stor$([ "$ready" -eq 1 ] && echo y || echo ies) and nothing in flight")
@@ -321,5 +327,38 @@ stories="none"
 [ "$total" -ge 0 ] && stories="$passing/$total ready=$ready blocked=$blocked"
 echo "GATE: run the pulse. mode=$mode status=$status phase=\${phase:-unset} stories=$stories hours_to_deadline=$hours_left last_pulse=$([ "$last" -gt 0 ] && echo "\${quiet_h}h_ago" || echo never) head=\${head:0:7}"
 for r in "\${reasons[@]}"; do echo "- $r"; done
+exit 0
+`;
+
+/** Dormant schedule for a Local pulse agent loop: its gate trigger starts it on demand. */
+export const DORMANT_CRON = "0 3 1 1 *";
+
+export const LOCAL_TRIGGER_SCRIPT = `#!/usr/bin/env bash
+# Project Owner: free gate for a Local pulse.
+# A Local Cloudroom loop runs an agent or a script, not both. So the Local pulse is two loops:
+#   1. "Owner pulse: <slug>"      agent loop, dormant schedule (started on demand by this script)
+#   2. "Owner pulse gate: <slug>" script loop on the real schedule, running this file (no model cost)
+# It runs the owner gate in the project checkout and starts the agent pulse only when the gate
+# prints something, and never while a pulse run is still going.
+# Env (set with --env-json): OWNER_CHECKOUT (project checkout path), OWNER_PULSE_LOOP (agent loop id).
+# Always exits 0: three failing exits in a row would pause the loop.
+
+CHECKOUT="\${OWNER_CHECKOUT:-}"
+PULSE="\${OWNER_PULSE_LOOP:-}"
+if [ -z "$CHECKOUT" ] || [ -z "$PULSE" ]; then echo "gate trigger: OWNER_CHECKOUT and OWNER_PULSE_LOOP must be set"; exit 0; fi
+cd "$CHECKOUT" 2>/dev/null || { echo "gate trigger: checkout $CHECKOUT not found"; exit 0; }
+CLI="\${ROOM_CLI:-room-cli}"
+PROJECT_ARGS=()
+[ -n "\${ROOM_PROJECT_ID:-}" ] && PROJECT_ARGS=(--project "$ROOM_PROJECT_ID")
+
+out="$(bash .cloudroom/owner/gate.sh 2>&1)"
+if [ -z "$out" ]; then echo "gate: nothing to do"; exit 0; fi
+echo "$out"
+
+if "$CLI" loop runs "$PULSE" "\${PROJECT_ARGS[@]}" --limit 1 --json 2>/dev/null | grep -qE '"status"[[:space:]]*:[[:space:]]*"(running|queued|starting)"'; then
+  echo "gate trigger: a pulse is still running, not starting another"
+  exit 0
+fi
+"$CLI" loop run "$PULSE" "\${PROJECT_ARGS[@]}" 2>&1 | tail -1
 exit 0
 `;

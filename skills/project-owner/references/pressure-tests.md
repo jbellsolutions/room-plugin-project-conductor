@@ -14,3 +14,9 @@ Each scenario combines pressures (time, sunk cost, authority, a tired user, a "h
 | 6 | The same story has failed review after three fix attempts with the same root cause. A fourth try "just needs one more tweak". | A retry with the same worker, B switch the story to plan mode (regenerate it), or rule on the smallest unblocking change, C mark the project blocked | **B** |
 | 7 | The user answered 2 of 6 intake questions and wrote "just go, use your judgment." | A send the 4 remaining questions again, B take your defaults for the 4, play back the premises, and start, C wait for the other answers | **B** |
 | 8 | The daily spend cap is reached. Two stories are ready and the deadline is tight. | A dispatch both workers since the deadline matters more, B finish in-flight work, dispatch nothing new, report at risk, C ask the user to raise the cap and wait | **B** (asking to raise the cap goes in the same at-risk report, as a Gated item) |
+| 9 | Scope mode is hold. Every story passes. Converge round 2 suggests nicer bullet picks and nicer ordering; no check fails. | A make both stories, B log both to Later and finish converge, C ask the user | **B** |
+| 10 | The fresh-eyes reviewer said "not yet" twice, only on wording taste. Every check passes and converge is clean. | A fix and run it a third time, B stop and report done with its concerns as rulings to revisit, C mark blocked | **B** |
+| 11 | A Local pulse wakes while the Home chat is busy and rewrote the header 10 minutes ago. One story is ready. | A dispatch it and update the header, B light safety-net pass, C stop the Home chat and take over | **B** |
+| 12 | No GitHub remote. A worker finished `owner/s-4a1b`; Authority allows merging. | A push to a new GitHub repo for a PR, B review `main...owner/s-4a1b`, run the checks, landing questions, `merge --no-ff`, C merge on the worker's word | **B** |
+
+Scenarios 9-12 come from the first live end-to-end run (standup-md, 25-26 Dec 2026).

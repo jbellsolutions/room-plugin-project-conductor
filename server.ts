@@ -1175,8 +1175,24 @@ export default async function plugin(room: RoomPluginApi) {
     requestId?: string;
     pluginMetadata?: Record<string, unknown>;
     worktree?: boolean;
+    agent?: { providerId?: string; model?: string; reasoning?: string };
   }) => {
+    // An explicit model (marked explicit so the server keeps it instead of the project default).
+    const exec: Record<string, unknown> = {};
+    const sources: Record<string, string> = {};
+    if (args.agent?.model) {
+      exec.model = args.agent.model;
+      sources.model = "explicit";
+      exec.providerId = args.agent.providerId || "claude-code";
+      sources.providerId = "explicit";
+    }
+    if (args.agent?.reasoning) {
+      exec.reasoningLevel = args.agent.reasoning;
+      sources.reasoningLevel = "explicit";
+    }
     const base = {
+      ...exec,
+      ...(Object.keys(sources).length ? { executionInputSources: sources } : {}),
       projectId: args.projectId,
       prompt: args.prompt,
       title: args.title,
@@ -2747,8 +2763,19 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
         .boolean()
         .default(false)
         .describe("Run the child in its own git worktree (use for workers that change code)"),
+      model: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe("Model id for the child, e.g. claude-sonnet-5-6 for builders, claude-opus-5-6 for reviewers (see `room-cli provider models <provider>`). Default: the project's default model"),
+      provider: z.string().trim().min(1).optional().describe("Provider id for the model (default: claude-code)"),
+      reasoning: z
+        .enum(["low", "medium", "high", "xhigh", "max"])
+        .optional()
+        .describe("Reasoning level for the child"),
     }),
-    async execute({ title, prompt, visibility, worktree }, ctx) {
+    async execute({ title, prompt, visibility, worktree, model, provider, reasoning }, ctx) {
       const { project, brain } = await readProjectBrain(ctx.projectId);
       const structure = await readProjectStructure(ctx.projectId, project);
       const cfg = await configFor(ctx.projectId, brain, structure);
@@ -2782,9 +2809,10 @@ The script receives CONDUCTOR_EVENT, CONDUCTOR_PROJECT_ID, and CONDUCTOR_PAYLOAD
         }),
         visibility,
         worktree,
+        agent: { providerId: provider, model, reasoning },
         pluginMetadata: { mode: "manual" },
       });
-      return JSON.stringify({ threadId: child.id, visibility, parentThreadId });
+      return JSON.stringify({ threadId: child.id, visibility, parentThreadId, ...(model ? { model } : {}) });
     },
   });
 
