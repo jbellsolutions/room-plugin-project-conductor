@@ -50,7 +50,10 @@ for s in project-owner project-orchestrator project-conductor; do
   for dst in "$ROOT/.claude/skills/$s" "$ROOT/.agents/skills/$s"; do
     diff -rq "$SRC/$s" "$dst" >/dev/null 2>&1 && continue
     # Refresh only copies this step installed; a hand-edited project copy is kept.
-    custom="$(git -C "$ROOT" log --format=%s -- "$dst" 2>/dev/null | grep -v '^Sync project-owner skills' | head -1)"
+    last="$(git -C "$ROOT" log -1 --format=%s -- "$dst" 2>/dev/null)"
+    custom=""
+    case "$last" in ""|"Sync project-owner skills"*) ;; *) custom=1 ;; esac
+    [ -n "$(git -C "$ROOT" status --porcelain -- "$dst" 2>/dev/null)" ] && custom=1
     if [ -d "$dst" ] && [ -n "$custom" ]; then echo "kept custom $dst"; continue; fi
     rm -rf "$dst" && mkdir -p "$dst" && cp -R "$SRC/$s/." "$dst/" && changed=1
   done
@@ -64,7 +67,7 @@ fi
 
 - Push that commit with the owner's other work (the charter commit) so the next Cloud thread or loop run, which clones the repo, starts with `/project-owner` available. If the project uses PRs and protected branches, put it in the first PR and say so.
 - If the project has no git repo, copy the folders anyway. Local threads get the user-level copy, and say once that Cloud can't run this project until it has a GitHub repo.
-- A project copy that someone edited by hand (any commit on it other than this step's "Sync project-owner skills" commits) is kept, and the step prints `kept custom`. Tell the user once that it differs from the shared version.
+- A project copy that someone edited by hand (its last commit isn't one of this step's "Sync project-owner skills" commits, or it has uncommitted edits) is kept, and the step prints `kept custom`. Tell the user once that it differs from the shared version.
 - In a sandbox where the skill was handed over by hand (`room-cli vm push`), the same step makes the fix permanent.
 
 ### With the Project Conductor Owner (when `project_conductor_owner_context` exists)
