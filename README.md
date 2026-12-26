@@ -13,7 +13,7 @@ A Cloudroom plugin that gives every project a Claude Code-style project structur
   - **Sheets** — Google Sheets task board, serialized to avoid duplicate rows
   - **Artifacts** — durable deliverables under `.cloudroom/artifacts/`
 - **Automatic loops** — recurring work from the planner becomes Cloudroom Loops; loop creation is name-idempotent.
-- **Project Owner** (0.3.0) — one persistent, Slack-reachable owner per project: identity and memory in git, Needs you cards with one-tap replies, Items, Suggestions, and routines that are real Cloudroom Loops. See [Project Owner](#project-owner).
+- **Project Owner** (0.4.0) — one persistent, Slack-reachable owner per project: identity and memory in git, Needs you cards with one-tap replies, Items, Suggestions, and routines that are real Cloudroom Loops. See [Project Owner](#project-owner).
 - **Director escalation** — failed tasks, failed runs, and stalled active tasks message the Director so work gets unblocked.
 - **Lifecycle hooks** — optional bash scripts for run/task events.
 - **Portable** — no hardcoded project paths; works on any Cloudroom project and installs from local path, Git, or the Cloudroom Plugins page.
@@ -65,7 +65,7 @@ The skill covers scoping, ownership, dependencies, delegation, progress tracking
 
 ### Project Owner skill
 
-[`skills/project-owner`](skills/project-owner/SKILL.md) turns an agent into a persistent project owner built on Cloudroom Loops. It interviews you once and writes a charter (`.cloudroom/owner/OWNER.md`). Then it creates an **Owner pulse** loop (Cloud or Local) that wakes itself on a schedule, skips runs at zero model cost via a gate script when nothing changed, paces itself with `room-cli loop report --next`, unsticks stalled runs, escalates to the Director, and keeps pushing to a shipped, verified result by the deadline. An optional webhook **Owner inbox** loop reacts to PRs, CI and tracker events. Install it the same way: copy the whole folder (it includes `scripts/owner-gate.sh`) into `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), or a project's `.cloudroom/skills/`.
+[`skills/project-owner`](skills/project-owner/SKILL.md) turns an agent into a persistent project owner built on Cloudroom Loops (v3). It interviews you once: it looks before asking, proposes a design, and asks only what changes the build. That interview also sets a judgment contract for when it may interrupt you. Then it runs an **Owner pulse** loop (Cloud or Local) through Spec → Build → Converge → Ship. A crew of roles (founder, designer, engineering manager, reviewer, QA, security, release) reviews the plan and every PR. Work is tracked in a story ledger (`.cloudroom/owner/stories.json`) where nothing passes without evidence. A gate script skips runs at zero model cost and refuses a "done" the ledger contradicts. Reversible calls become logged rulings instead of questions, with a second opinion from the Director when confidence is low. It keeps pushing to a shipped, verified result by the deadline. Install it by copying the whole folder (`scripts/` and `references/` included) into `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), or a project's `.cloudroom/skills/`.
 
 ## Project Owner
 

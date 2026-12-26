@@ -517,3 +517,39 @@ test("charter and reason parsing", () => {
 test("the embedded gate script matches the skill's copy", () => {
   assert.equal(GATE_SCRIPT, readFileSync(new URL("../skills/project-owner/scripts/owner-gate.sh", import.meta.url), "utf8"));
 });
+
+test("gate v3: the story ledger picks the mode, wakes on idle ready work, and refuses a done the ledger contradicts", () => {
+  const dir = mkdtempSync(join(tmpdir(), "owner-gate-"));
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]);
+  mkdirSync(join(dir, ".cloudroom/owner"), { recursive: true });
+  writeFileSync(join(dir, "gate.sh"), GATE_SCRIPT);
+  const now = Math.floor(Date.now() / 1000);
+  const charter = (status, phase, inflight = 0) =>
+    writeFileSync(join(dir, ".cloudroom/owner/OWNER.md"), `<!-- owner-state\nstatus: ${status}\nphase: ${phase}\ndeadline_epoch: ${now + 30 * 86400}\nlast_pulse_epoch: ${now - 600}\nlast_head:\nwork_in_flight: ${inflight}\nnext_decide_by_epoch: 0\nmax_quiet_hours: 6\n-->\n`);
+  const stories = (...s) =>
+    writeFileSync(join(dir, ".cloudroom/owner/stories.json"), JSON.stringify({ stories: s.map(([passes, status], i) => ({ id: `s-${i}`, status, passes, evidence: passes ? "ok" : "" })) }, null, 2));
+  const gate = () => execFileSync("bash", ["gate.sh"], { cwd: dir, encoding: "utf8" });
+  try {
+    charter("active", "spec");
+    assert.match(gate(), /mode=spec[\s\S]*no story ledger yet/);
+    charter("active", "build");
+    stories([false, "todo"], [false, "waiting"]);
+    assert.match(gate(), /mode=build[\s\S]*1 ready story and nothing in flight/);
+    stories([false, "blocked"], [false, "waiting"]);
+    assert.equal(gate(), "");
+    stories([true, "passed"], [true, "passed"]);
+    assert.match(gate(), /mode=converge[\s\S]*every story passes: converge/);
+    charter("done", "done");
+    stories([true, "passed"], [false, "todo"]);
+    assert.match(gate(), /done claimed but only 1\/2 stories pass/);
+    stories([true, "passed"], [true, "passed"]);
+    assert.equal(gate(), "");
+    writeFileSync(join(dir, ".cloudroom/owner/stories.json"), JSON.stringify({ stories: [0, 1].map((i) => ({ id: `s-${i}`, status: "passed", passes: true, evidence: "" })) }, null, 2));
+    assert.match(gate(), /2 stories are marked passing with no evidence/);
+    writeFileSync(join(dir, ".cloudroom/owner/stories.json"), JSON.stringify({ stories: [0, 1].map((i) => ({ id: `s-${i}`, status: "passed", passes: true, evidence: "npm test exit 0" })) }, null, 2));
+    assert.equal(gate(), "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
