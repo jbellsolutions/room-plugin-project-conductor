@@ -16,7 +16,11 @@ export const SYNC_MESSAGE = "Sync project-owner skills so Cloud threads and loop
 const SYNC_PREFIX = "Sync project-owner skills";
 
 /** lib/ in the source tree and dist/ in a build both sit one level below the plugin root. */
-export const bundledSkillsDir = () => join(dirname(fileURLToPath(import.meta.url)), "..", "skills");
+export const bundledSkillsDir = () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [join(here, "..", "skills"), join(here, "skills"), join(here, "..", "preserved-source", "skills")];
+  return candidates.find((d) => existsSync(join(d, "project-owner", "SKILL.md"))) ?? candidates[0];
+};
 
 export interface SkillSyncResult {
   /** Folders written (relative to the repo root). */
