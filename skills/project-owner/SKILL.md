@@ -55,7 +55,11 @@ for s in project-owner project-orchestrator project-conductor; do
     rm -rf "$dst" && mkdir -p "$dst" && cp -R "$SRC/$s/." "$dst/" && changed=1
   done
 done
-[ "$changed" = 1 ] && git -C "$ROOT" add .claude/skills .agents/skills && git -C "$ROOT" commit -qm "Sync project-owner skills so Cloud threads and loops load them" && echo "skills committed"
+if [ "$changed" = 1 ]; then
+  git -C "$ROOT" add .claude/skills .agents/skills && git -C "$ROOT" commit -qm "Sync project-owner skills so Cloud threads and loops load them" && echo "skills committed"
+else
+  echo "owner skills already in sync"
+fi
 ```
 
 - Push that commit with the owner's other work (the charter commit) so the next Cloud thread or loop run, which clones the repo, starts with `/project-owner` available. If the project uses PRs and protected branches, put it in the first PR and say so.
